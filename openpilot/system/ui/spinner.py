@@ -12,28 +12,16 @@ from openpilot.system.ui.widgets import Widget
 # Constants
 if gui_app.big_ui():
   PROGRESS_BAR_WIDTH = 1000
-  PROGRESS_BAR_HEIGHT = 20
+  PROGRESS_BAR_HEIGHT = 22
   TEXTURE_SIZE = 360
   WRAPPED_SPACING = 50
   CENTERED_SPACING = 150
-  PROGRESS_RING_RADIUS = 188.0
-  PROGRESS_RING_THICKNESS = 18.0
-  PROGRESS_TICK_INNER = 202.0
-  PROGRESS_TICK_OUTER = 212.0
-  PROGRESS_PERCENT_SIZE = 50
-  PROGRESS_LABEL_SIZE = 18
 else:
   PROGRESS_BAR_WIDTH = 268
   PROGRESS_BAR_HEIGHT = 10
   TEXTURE_SIZE = 140
   WRAPPED_SPACING = 10
   CENTERED_SPACING = 20
-  PROGRESS_RING_RADIUS = 0.0
-  PROGRESS_RING_THICKNESS = 0.0
-  PROGRESS_TICK_INNER = 0.0
-  PROGRESS_TICK_OUTER = 0.0
-  PROGRESS_PERCENT_SIZE = 0
-  PROGRESS_LABEL_SIZE = 0
 DEGREES_PER_SECOND = 360.0  # one full rotation per second
 MARGIN_H = 100
 FONT_SIZE = 96
@@ -43,15 +31,6 @@ DARKGRAY = (55, 55, 55, 255)
 
 def clamp(value, min_value, max_value):
   return max(min(value, max_value), min_value)
-
-
-def _ring_color(t: float):
-  """Blue -> cyan -> ice-white along the completed part of the energy ring."""
-  if t < 0.55:
-    k = t / 0.55
-    return rl.Color(int(26 + (48 - 26) * k), int(113 + (233 - 113) * k), 255, 255)
-  k = (t - 0.55) / 0.45
-  return rl.Color(int(48 + (232 - 48) * k), int(233 + (255 - 233) * k), 255, 255)
 
 
 class Spinner(Widget):
@@ -92,93 +71,81 @@ class Spinner(Widget):
     self._rotation = (self._rotation + DEGREES_PER_SECOND * delta_time) % 360.0
     self._anim_time += delta_time
 
-    # Numeric boot progress on the big UI becomes a circular energy gauge.
-    # Text-only loading screens keep the original rotating spinner ring.
-    if self._progress is not None and gui_app.big_ui():
-      self._draw_ring_progress(center)
-    else:
-      rl.draw_texture_pro(self._spinner_texture, rl.Rectangle(0, 0, TEXTURE_SIZE, TEXTURE_SIZE),
-                          rl.Rectangle(center.x, center.y, TEXTURE_SIZE, TEXTURE_SIZE),
-                          spinner_origin, self._rotation, rl.WHITE)
+    # Draw rotating spinner and static comma logo
+    rl.draw_texture_pro(self._spinner_texture, rl.Rectangle(0, 0, TEXTURE_SIZE, TEXTURE_SIZE),
+                        rl.Rectangle(center.x, center.y, TEXTURE_SIZE, TEXTURE_SIZE),
+                        spinner_origin, self._rotation, rl.WHITE)
     rl.draw_texture_v(self._comma_texture, comma_position, rl.WHITE)
 
-    # Small UI keeps the original straight bar; text/loading stays unchanged.
-    if self._progress is not None and not gui_app.big_ui():
-      bar = rl.Rectangle(center.x - PROGRESS_BAR_WIDTH / 2.0, y_pos, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT)
-      rl.draw_rectangle_rounded(bar, 1, 10, DARKGRAY)
+    # Display the progress bar or text based on user input
+    if self._progress is not None:
+      if gui_app.big_ui():
+        self._draw_neon_progress(center, y_pos)
+      else:
+        bar = rl.Rectangle(center.x - PROGRESS_BAR_WIDTH / 2.0, y_pos, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT)
+        rl.draw_rectangle_rounded(bar, 1, 10, DARKGRAY)
 
-      bar.width *= self._progress / 100.0
-      rl.draw_rectangle_rounded(bar, 1, 10, rl.WHITE)
+        bar.width *= self._progress / 100.0
+        rl.draw_rectangle_rounded(bar, 1, 10, rl.WHITE)
     elif self._wrapped_lines:
       for i, line in enumerate(self._wrapped_lines):
         text_size = measure_text_cached(gui_app.font(), line, FONT_SIZE)
         rl.draw_text_ex(gui_app.font(), line, rl.Vector2(center.x - text_size.x / 2, y_pos + i * LINE_HEIGHT),
                         FONT_SIZE, 0.0, rl.WHITE)
 
-  def _draw_ring_progress(self, center: rl.Vector2):
-    """SunnyPilot-style HUD energy ring drawn around the SR + HaiT logo."""
+  def _draw_neon_progress(self, center: rl.Vector2, y_pos: float):
+    """Neon gradient progress bar for the big UI."""
+    width = PROGRESS_BAR_WIDTH
+    height = PROGRESS_BAR_HEIGHT
+    x = center.x - width / 2.0
+    y = y_pos
     progress = self._progress or 0
-    radius = PROGRESS_RING_RADIUS
-    thickness = PROGRESS_RING_THICKNESS
-    inner = radius - thickness / 2.0
-    outer = radius + thickness / 2.0
+
+    # Dark rounded track with a thin cyan rim.
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, width, height), 1.0, 16, rl.Color(16, 39, 55, 235))
+    rl.draw_rectangle_rounded_lines_ex(rl.Rectangle(x, y, width, height), 1.0, 16, 2.0,
+                                        rl.Color(44, 146, 180, 120))
+    # HUD tick marks above the track.
+    for i in range(5):
+      tx = x + width * i / 4.0
+      active = width * i / 4.0 <= width * progress / 100.0
+      col = rl.Color(86, 225, 247, 135) if active else rl.Color(40, 110, 132, 55)
+      rl.draw_line_ex(rl.Vector2(tx, y - 8), rl.Vector2(tx, y - 2), 2.0, col)
+
+    if progress <= 0:
+      return
+    fill_w = max(float(height), width * progress / 100.0)
+    half = height / 2.0
     pulse = 0.5 + 0.5 * math.sin(self._anim_time * 3.2)
 
-    # Dark glass track, thin cyan rim, then HUD tick marks.
-    rl.draw_ring(center, inner - thickness / 2.0, outer + thickness / 2.0, 0, 360, 96, rl.Color(10, 30, 44, 235))
-    rl.draw_ring(center, outer - 1.0, outer + 1.5, 0, 360, 96, rl.Color(30, 104, 130, 120))
-    for i in range(72):
-      angle = math.radians(-90.0 + i * 5.0)
-      major = i % 6 == 0
-      r1 = PROGRESS_TICK_INNER
-      r2 = PROGRESS_TICK_OUTER + (3.0 if major else 0.0)
-      completed = i / 72.0 <= progress / 100.0
-      col = rl.Color(72, 216, 240, 65) if completed else rl.Color(40, 110, 132, 45)
-      rl.draw_line_ex(
-          rl.Vector2(center.x + math.cos(angle) * r1, center.y + math.sin(angle) * r1),
-          rl.Vector2(center.x + math.cos(angle) * r2, center.y + math.sin(angle) * r2),
-          2.0, col)
+    # Soft neon bloom behind the completed part (breathing).
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y - 8, fill_w, height + 16), 1.0, 12,
+                              rl.Color(20, 205, 255, int(20 + 10 * pulse)))
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y - 4, fill_w, height + 8), 1.0, 12,
+                              rl.Color(35, 220, 255, int(32 + 14 * pulse)))
 
-    if progress > 0:
-      sweep = 360.0 * progress / 100.0
-      start = -90.0
-      # Soft outer glow (breathing), then the gradient arc.
-      rl.draw_ring(center, inner - 15.0, outer + 15.0, start, start + sweep, 64,
-                   rl.Color(20, 205, 255, int(18 + 12 * pulse)))
-      rl.draw_ring(center, inner - 7.0, outer + 7.0, start, start + sweep, 64,
-                   rl.Color(55, 230, 255, int(34 + 18 * pulse)))
-      pieces = max(1, int(round(sweep / 4.0)))
-      for i in range(pieces):
-        t0 = i / pieces
-        t1 = (i + 1) / pieces
-        rl.draw_ring(center, inner, outer, start + sweep * t0, start + sweep * t1 + 0.2,
-                     8, _ring_color((t0 + t1) * 0.5))
+    # Pill-shaped gradient fill: blue -> cyan -> ice white, with round caps.
+    c_start = rl.Color(31, 139, 255, 255)
+    c_mid = rl.Color(67, 238, 255, 255)
+    c_end = rl.Color(225, 255, 255, 255)
+    left_center = x + half
+    right_center = x + fill_w - half
+    body_w = max(0.0, fill_w - height)
+    if body_w > 1.0:
+      split = body_w * 0.55
+      rl.draw_rectangle_gradient_h(int(left_center), int(y), int(split), int(height), c_start, c_mid)
+      rl.draw_rectangle_gradient_h(int(left_center + split), int(y), int(body_w - split), int(height), c_mid, c_end)
+      rl.draw_circle(rl.Vector2(left_center, y + half), half, c_start)
+      rl.draw_circle(rl.Vector2(right_center, y + half), half, c_end)
+    else:
+      rl.draw_circle(rl.Vector2(x + fill_w / 2.0, y + half), fill_w / 2.0, c_start)
 
-      # Round caps: cyan at the start, glowing ice-white at the live head.
-      start_angle = math.radians(start)
-      rl.draw_circle(rl.Vector2(center.x + math.cos(start_angle) * radius,
-                                center.y + math.sin(start_angle) * radius),
-                     thickness * 0.58, rl.Color(72, 220, 255, 255))
-      head_angle = math.radians(start + sweep)
-      hx = center.x + math.cos(head_angle) * radius
-      hy = center.y + math.sin(head_angle) * radius
-      head_pulse = 0.85 + 0.15 * math.sin(self._anim_time * 3.6)
-      rl.draw_circle(rl.Vector2(hx, hy), 30.0, rl.Color(30, 215, 255, int(24 * head_pulse)))
-      rl.draw_circle(rl.Vector2(hx, hy), 18.0, rl.Color(90, 245, 255, int(72 * head_pulse)))
-      rl.draw_circle(rl.Vector2(hx, hy), thickness * 0.58, rl.Color(225, 255, 255, 255))
-
-    # Percentage and tiny HUD label under the ring.
-    pct = f"{progress}%"
-    pct_size = measure_text_cached(gui_app.font(), pct, PROGRESS_PERCENT_SIZE)
-    pct_y = center.y + radius + 42.0
-    rl.draw_text_ex(gui_app.font(), pct,
-                    rl.Vector2(center.x - pct_size.x / 2.0, pct_y),
-                    PROGRESS_PERCENT_SIZE, 0.0, rl.Color(108, 244, 255, 255))
-    label = "L O A D I N G"
-    label_size = measure_text_cached(gui_app.font(), label, PROGRESS_LABEL_SIZE)
-    rl.draw_text_ex(gui_app.font(), label,
-                    rl.Vector2(center.x - label_size.x / 2.0, pct_y + 58.0),
-                    PROGRESS_LABEL_SIZE, 0.0, rl.Color(76, 190, 218, 190))
+    # Bright glowing head at the progress edge.
+    head_x = x + fill_w - half
+    head_pulse = 0.85 + 0.15 * math.sin(self._anim_time * 3.6)
+    rl.draw_circle(rl.Vector2(head_x, y + half), 30.0, rl.Color(30, 215, 255, int(24 * head_pulse)))
+    rl.draw_circle(rl.Vector2(head_x, y + half), 18.0, rl.Color(90, 245, 255, int(72 * head_pulse)))
+    rl.draw_circle(rl.Vector2(head_x, y + half), 5.0, rl.Color(240, 255, 255, 255))
 
 
 def _read_stdin():
