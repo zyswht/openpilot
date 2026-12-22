@@ -4,9 +4,9 @@ HaiT C3 v1.0.0 (2026-12-22)
   * 接入 SRNav C3 基础集成与开机启动
   * 内置 discovery_daemon、srnav_bridge 守护与自启动
   * C3 在 WiFi 就绪后发送 UDP 广播发现并支持 SR ACK（保留原 UDP 探测）
-  * 启动画面：启用 SR + HaiT AR 徽标（保留稳定版直线进度条）
-  * 右上角 Experimental Mode 按钮：SR + HaiT AR 徽标（普通模式青白 / 实验模式金橙），放大至 192px，透明无黑底
-  * 设置侧栏 Home 图标：逗号更换为 SR + HaiT AR 徽标
+  * 启动画面：启用 SR 与 HaiT AR 徽标（保留稳定版直线进度条）
+  * 右上角 Experimental Mode 按钮：SR 与 HaiT AR 徽标（普通模式青白 / 实验模式金橙），放大至 192px，透明无黑底
+  * 设置侧栏 Home 图标：逗号更换为 SR 与 HaiT AR 徽标
   * 在线更新源切换至 CNB：https://cnb.cool/zyswht/openpilot（分支 c3）
 
 sunnypilot Version 2026.002.000 (2026-06-28)
