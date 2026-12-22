@@ -1,3 +1,12 @@
+sunnypilot Version 2026.003.000 (2026-12-22)
+========================
+* HaiT C3 SRNav 定制更新
+  * 启动画面：更换为 SR + HaiT AR 徽标，保留稳定版直线进度条
+  * 右上角 Experimental Mode 按钮：SR + HaiT AR 徽标（普通模式青白 / 实验模式金橙），透明无黑底
+  * 设置侧栏 Home 图标：逗号更换为 SR + HaiT AR 徽标
+  * 在线更新源：CNB（https://cnb.cool/zyswht/openpilot），分支 c3
+* 基于 SunnyPilot 2026.003.000
+
 sunnypilot Version 2026.002.000 (2026-06-28)
 ========================
 * What's Changed (sunnypilot/sunnypilot)
