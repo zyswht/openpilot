@@ -4,10 +4,14 @@
 TCP 48611: newline-delimited JSON, latest-only 20 Hz frames from cereal
             modelV2/carState/deviceState. No write/control code.
 UDP 48610: replies SRC3_HERE_V1 {...} to SRC3_DISCOVER_V1 (unicast sender IP).
+UDP 48614: while wlan0 has an IP (and until a SRC3_SEEN_V1 ACK) broadcasts
+            SRC3_HERE_V1 to the subnet/limited broadcast address, so the
+            SRNav client can already be listening when WiFi comes up.
 
 Run with the openpilot venv:  /usr/local/venv/bin/python srnav_c3_bridge.py
 """
 import json
+import fcntl
 import math
 import queue
 import socket
@@ -32,6 +36,11 @@ VIDEO_H = 802
 VIDEO_JPEG_QUALITY = 78
 DISCOVER = b"SRC3_DISCOVER_V1"
 HELLO = b"SRC3_HERE_V1 "
+SEEN = b"SRC3_SEEN_V1"
+PUSH_PORT = 48614
+ANNOUNCE_FAST_S = 0.5
+ANNOUNCE_SLOW_S = 2.0
+ANNOUNCE_FAST_WINDOW_S = 8.0
 HEARTBEAT_S = 1.0
 
 _lock = threading.Lock()
@@ -514,26 +523,117 @@ def _video_publisher():
             time.sleep(0.5)
 
 
+def _udp_hello_payload():
+    return HELLO + json.dumps({
+        "proto": 1, "app": "srnav-c3-bridge", "tcpPort": TCP_PORT,
+        "udpPort": UDP_PORT, "videoPort": VIDEO_PORT,
+        "hwVideoPort": HEVC_PORT, "hwVideoCodec": "hevc",
+        "model": "dsa302010/0814-max",
+        "commit": "d304fdd5",
+    }, separators=(",", ":")).encode("utf-8")
+
+
+def _local_ipv4():
+    """Return wlan0's IPv4 address as soon as WiFi is associated + DHCP is up."""
+    s = None
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        # SIOCGIFADDR works even if there is no default route/Internet yet.
+        res = fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", b"wlan0"))
+        ip = socket.inet_ntoa(res[20:24])
+        if ip and ip != "0.0.0.0":
+            return ip
+    except Exception:
+        pass
+    finally:
+        if s is not None:
+            try:
+                s.close()
+            except Exception:
+                pass
+    try:
+        # Fallback for systems where the interface has another name.
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        if ip and not ip.startswith("127.") and ip != "0.0.0.0":
+            return ip
+    except Exception:
+        pass
+    finally:
+        if s is not None:
+            try:
+                s.close()
+            except Exception:
+                pass
+    return None
+
+
 def _udp_loop():
+    payload = _udp_hello_payload()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         s.bind(("0.0.0.0", UDP_PORT))
+        s.settimeout(0.4)
         print("[srnav-bridge] UDP discovery listening", UDP_PORT, flush=True)
+        last_ip = None
+        acked = False
+        burst_start = 0.0
+        next_announce = 0.0
+        logged_ip = None
         while True:
+            data = None
+            addr = None
             try:
                 data, addr = s.recvfrom(256)
-                if data.startswith(DISCOVER):
-                    reply = HELLO + json.dumps({
-                        "proto": 1, "app": "srnav-c3-bridge", "tcpPort": TCP_PORT,
-                        "udpPort": UDP_PORT, "videoPort": VIDEO_PORT,
-                        "hwVideoPort": HEVC_PORT, "hwVideoCodec": "hevc",
-                        "model": "dsa302010/0814-max",
-                        "commit": "d304fdd5",
-                    }, separators=(",", ":")).encode("utf-8")
-                    s.sendto(reply, addr)
+            except socket.timeout:
+                pass
             except Exception:
                 traceback.print_exc()
                 time.sleep(0.2)
+                continue
+
+            if data is not None:
+                if data.startswith(DISCOVER):
+                    try:
+                        s.sendto(payload, addr)
+                    except Exception:
+                        traceback.print_exc()
+                elif data.startswith(SEEN):
+                    if not acked:
+                        print("[srnav-bridge] SR ACK received -> broadcast off", flush=True)
+                    acked = True
+
+            ip = _local_ipv4()
+            now = time.monotonic()
+            if ip != last_ip:
+                last_ip = ip
+                acked = False
+                logged_ip = None
+                next_announce = 0.0
+                burst_start = now
+                if ip:
+                    print("[srnav-bridge] network ready %s -> active announce UDP %d"
+                          % (ip, PUSH_PORT), flush=True)
+                else:
+                    print("[srnav-bridge] network not ready -> wait for wlan0 IP", flush=True)
+
+            if ip and not acked and now >= next_announce:
+                subnet_bcast = ip.rsplit(".", 1)[0] + ".255"
+                for target in (subnet_bcast, "255.255.255.255"):
+                    try:
+                        s.sendto(payload, (target, PUSH_PORT))
+                    except Exception:
+                        pass
+                if logged_ip != ip:
+                    logged_ip = ip
+                    print("[srnav-bridge] announcing %s -> %s:%d (until SR ACK)"
+                          % (ip, subnet_bcast, PUSH_PORT), flush=True)
+                if now - burst_start < ANNOUNCE_FAST_WINDOW_S:
+                    next_announce = now + ANNOUNCE_FAST_S
+                else:
+                    next_announce = now + ANNOUNCE_SLOW_S
 
 
 def main():
