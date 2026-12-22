@@ -1,4 +1,4 @@
-# SRNav C3 bridge (srnav-c3 branch)
+# SRNav C3 bridge (c3 branch)
 
 This branch is based on `dsa302010/openpilot` branch `0814-max`
 (commit `d304fdd5c4ca35f6b6af9c5a5de5c5ac912afb62`) with the SRNav C3
@@ -10,8 +10,9 @@ Because all files live inside the OpenPilot checkout, installing this branch
 after a reflash restores the bridge without manually copying `/data/srnav_bridge`.
 Runtime logs are written next to the scripts (`*.log`, git-ignored).
 
-The optional third-party `/data/openpilot_toolbox/start_discovery_daemon.sh`
-is still invoked when present; it is not required for the bridge.
+The C3 discovery daemon is now included under `openpilot_toolbox/` and
+started by `srnav_startup.sh` (repo-local). The old `/data/openpilot_toolbox/`
+path remains a fallback. WiFi credentials are intentionally not in the repo.
 
 Bridge protocol: UDP 48610 discovery, TCP 48611 modelV2 JSON, TCP 48612 JPEG
 video (1280x802 fallback), TCP 48613 hardware HEVC (1928x1208). Read-only; no

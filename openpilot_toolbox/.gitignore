@@ -1,0 +1,4 @@
+*.log
+*.pid
+discovery_status.json
+__pycache__/
