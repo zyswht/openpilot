@@ -229,7 +229,7 @@ class HomeLayout(Widget):
     self._prev_alerts_present = alerts_present
 
   def _get_version_text(self) -> str:
-    brand = "sunnypilot"
+    brand = "HaiT C3"
     if os.getenv("LITE"):
       if "TICI_TRES" in os.environ:
         device_type = " - XLite"
