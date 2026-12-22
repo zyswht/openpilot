@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ PO_LANG: dict[str, str] = {
 
 
 _STRINGS_CACHE: dict[str, dict[str, str]] = {}
+_EXTRA_STRINGS_CACHE: dict[str, dict[str, str]] = {}
 
 
 def _normalize_lang_setting(lang: str) -> str:
@@ -112,6 +114,19 @@ def _load_strings(lang_setting: str) -> dict[str, str]:
   return translations
 
 
+def _load_extra_strings(lang: str) -> dict[str, str]:
+  """WebUI-only Simplified Chinese strings not present in the upstream PO file."""
+  if lang != "zh-CHS":
+    return {}
+  if lang not in _EXTRA_STRINGS_CACHE:
+    extra_path = Path(__file__).resolve().parents[2] / "i18n" / "extra_zh-CHS.json"
+    try:
+      _EXTRA_STRINGS_CACHE[lang] = json.loads(extra_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+      _EXTRA_STRINGS_CACHE[lang] = {}
+  return _EXTRA_STRINGS_CACHE[lang]
+
+
 def _current_language() -> str:
   try:
     from openpilot.common.params import Params
@@ -122,7 +137,10 @@ def _current_language() -> str:
 
 def snapshot_i18n() -> dict[str, Any]:
   lang = _current_language()
-  strings = _load_strings(lang)
+  strings = dict(_load_strings(lang))
+  for key, value in _load_extra_strings(lang).items():
+    if not strings.get(key):
+      strings[key] = value
   po_code = PO_LANG.get(lang, PO_LANG.get(lang.removeprefix("main_"), "en"))
   return {
     "ok": True,

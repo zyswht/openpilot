@@ -482,7 +482,7 @@ export function createSpToggle(w, panelData, globalState, handlers) {
     label?.classList.toggle("on", input.checked);
     const res = await handlers.putParam(w.param, input.checked ? "1" : "0", !!w.needs_cycle);
     if (!res.ok) {
-      handlers.toast(res.error || "Save failed");
+      handlers.toast(res.error || tr("Save failed"));
       input.checked = !input.checked;
       label?.classList.toggle("on", input.checked);
     }

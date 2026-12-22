@@ -771,7 +771,7 @@ function renderAlwaysOffroadRow(active) {
       deviceExtrasCache = { ...(deviceExtrasCache || {}), offroad_mode: !active };
       toast(label);
       requestPanelRefresh();
-    } else toast(res.error || "Failed");
+    } else toast(res.error || t("Failed"));
   });
   return row;
 }
@@ -1213,14 +1213,14 @@ async function runDualSideAction(side) {
     }))) return;
     const res = await apiPost("/api/opui/action/reset_all_params");
     if (res.ok) toast(t("Reset Settings"));
-    else toast(res.error || "Failed");
+    else toast(res.error || t("Failed"));
     return;
   }
   if (side.action) {
     if (side.confirm && !(await showConfirm({ message: t(side.confirm), confirmText: t("Yes") }))) return;
     const res = await apiPost(`/api/opui/action/${encodeURIComponent(side.action)}`);
     if (res.ok) toast(t(side.label));
-    else toast(res.error || "Failed");
+    else toast(res.error || t("Failed"));
   }
 }
 
@@ -1265,7 +1265,7 @@ function renderDualButtonRow(w) {
       if (res.ok) {
         lBtn.classList.toggle("primary", on);
         left.value = on ? "1" : "0";
-      } else toast(res.error || "Failed");
+      } else toast(res.error || t("Failed"));
       return;
     }
     await runDualSideAction(left);
@@ -1277,7 +1277,7 @@ function renderDualButtonRow(w) {
       if (res.ok) {
         rBtn.classList.toggle("primary", on);
         right.value = on ? "1" : "0";
-      } else toast(res.error || "Failed");
+      } else toast(res.error || t("Failed"));
       return;
     }
     await runDualSideAction(right);
@@ -1291,11 +1291,11 @@ function renderSshKeysBlock() {
   const block = document.createElement("div");
   block.className = "opui-ssh-block";
   block.innerHTML = `
-    <div class="opui-row opui-row--section">GitHub SSH Keys</div>
+    <div class="opui-row opui-row--section">${escapeHtml(t("GitHub SSH Keys"))}</div>
     <div class="opui-row">
-      <input type="text" class="opui-input" id="ssh-username" placeholder="GitHub username" />
-      <button type="button" class="opui-btn" id="ssh-fetch">FETCH</button>
-      <button type="button" class="opui-btn" id="ssh-remove">REMOVE</button>
+      <input type="text" class="opui-input" id="ssh-username" placeholder="${escapeHtml(t("GitHub username"))}" />
+      <button type="button" class="opui-btn" id="ssh-fetch">${escapeHtml(t("FETCH"))}</button>
+      <button type="button" class="opui-btn" id="ssh-remove">${escapeHtml(t("REMOVE"))}</button>
     </div>
     <pre class="opui-ssh-keys" id="ssh-keys-preview">加载中…</pre>`;
 
@@ -1362,7 +1362,7 @@ function renderActionRow(w) {
     if (w.action === "developer_error_log") {
       const log = await apiGet("/api/opui/developer/error-log");
       if (!log.ok) {
-        toast(log.error || "Failed");
+        toast(log.error || t("Failed"));
         return;
       }
       await showHtml({ title: t("Error Log"), html: log.html || "" });
@@ -1375,7 +1375,7 @@ function renderActionRow(w) {
     if (w.action === "torque_tune_version") {
       const tv = await apiGet("/api/opui/steering/torque-versions");
       if (!tv.ok) {
-        toast(tv.error || "Failed");
+        toast(tv.error || t("Failed"));
         return;
       }
       const folders = [{
@@ -1404,12 +1404,12 @@ function renderActionRow(w) {
       if (apn == null) return;
       const res = await apiPost("/api/opui/action/network_set_apn", { apn });
       if (res.ok) toast(t("APN saved"));
-      else toast(res.error || "Failed");
+      else toast(res.error || t("Failed"));
       return;
     }
     const res = await apiPost(`/api/opui/action/${encodeURIComponent(w.action)}`);
     if (res.ok) toast(t(w.label));
-    else toast(res.error || "Failed");
+    else toast(res.error || t("Failed"));
   });
   return row;
 }
@@ -1945,7 +1945,7 @@ async function pickOsmRegion(regionType) {
     btn.textContent = t("SELECT");
   }
   if (!regions.ok) {
-    toast(regions.error || "Failed");
+    toast(regions.error || t("Failed"));
     return;
   }
 

@@ -1,5 +1,7 @@
 /** sunnypilot onroad HUD extensions (speed limit, road name, blinkers, DM arc, rocket fuel, SCC). */
 
+import { tr } from "./i18n.js";
+
 const BSM_IMG = "/api/opui/assets/icons_mici/onroad/blind_spot_left.png";
 
 export function updateSpHud(st) {
@@ -76,7 +78,7 @@ function updateSpeedLimit(sp) {
       && Math.round(sp.speed_limit_ahead) !== Math.round(limit);
     if (showAhead) {
       ahead.hidden = false;
-      ahead.innerHTML = `<span class="opui-hud-sla-ahead__label">AHEAD</span>`
+      ahead.innerHTML = `<span class="opui-hud-sla-ahead__label">${tr("AHEAD")}</span>`
         + `<span class="opui-hud-sla-ahead__val">${Math.round(sp.speed_limit_ahead)}</span>`;
     } else {
       ahead.hidden = true;
