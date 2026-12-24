@@ -13,6 +13,7 @@ Run with the openpilot venv:  /usr/local/venv/bin/python srnav_c3_bridge.py
 import json
 import fcntl
 import math
+import os
 import queue
 import socket
 import struct
@@ -468,8 +469,10 @@ def _encode_road_frame(buf, Image, np):
 def _video_publisher():
     """Read camerad VisionIPC ROAD frames independently of modeld/onroad.
 
-    Only does conversion while a video client is attached. On C3 offroad the
-    camera can still provide frames; modelV2 (TCP 48611) remains empty then.
+    Only connects/converts while a video client is attached and camerad's IPC
+    socket exists. camerad is not always running (offroad without driver view
+    or livestream); blocking connect() holds the GIL and would also stall the
+    UDP discovery loop, so wait here without calling into VisionIPC.
     """
     global _video_latest, _video_seq
     while True:
@@ -489,9 +492,15 @@ def _video_publisher():
         try:
             with _video_lock:
                 wanted = _video_clients > 0
+            if not wanted:
+                time.sleep(0.1)
+                continue
             if client is None:
+                if not os.path.exists("/tmp/visionipc_camerad"):
+                    time.sleep(0.25)
+                    continue
                 client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_ROAD, True)
-                if not client.connect(True):
+                if not client.connect(False):
                     print("[srnav-bridge] VisionIPC connect failed; retry", flush=True)
                     client = None
                     time.sleep(1.0)
