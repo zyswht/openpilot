@@ -15,6 +15,7 @@ import fcntl
 import math
 import os
 import queue
+import select
 import socket
 import struct
 import sys
@@ -382,6 +383,12 @@ def _video_client(conn, addr):
             if packet is not None and seq != last:
                 conn.sendall(packet)
                 last = seq
+            else:
+                # No new frame yet. Detect a peer that closed while we were idle;
+                # otherwise threads accumulate forever when camerad is not running.
+                ready, _, _ = select.select([conn], [], [], 0)
+                if ready and conn.recv(4096) == b"":
+                    break
     except (BrokenPipeError, ConnectionResetError, OSError, socket.timeout):
         pass
     except Exception:
@@ -420,6 +427,9 @@ def _hevc_client(conn, addr):
             try:
                 packet = q.get(timeout=1.0)
             except queue.Empty:
+                ready, _, _ = select.select([conn], [], [], 0)
+                if ready and conn.recv(4096) == b"":
+                    break
                 continue
             conn.sendall(packet)
     except (BrokenPipeError, ConnectionResetError, OSError, socket.timeout):
@@ -492,10 +502,10 @@ def _video_publisher():
         try:
             with _video_lock:
                 wanted = _video_clients > 0
-            if not wanted:
-                time.sleep(0.1)
-                continue
             if client is None:
+                if not wanted:
+                    time.sleep(0.1)
+                    continue
                 if not os.path.exists("/tmp/visionipc_camerad"):
                     time.sleep(0.25)
                     continue
