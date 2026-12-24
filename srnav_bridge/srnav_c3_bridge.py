@@ -376,7 +376,7 @@ def _video_client(conn, addr):
     try:
         while True:
             with _video_cond:
-                if _video_seq == last:
+                if _video_seq == last or _video_latest is None:
                     _video_cond.wait(timeout=1.0)
                 packet = _video_latest
                 seq = _video_seq
