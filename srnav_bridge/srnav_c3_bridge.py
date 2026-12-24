@@ -569,8 +569,29 @@ def _local_ipv4():
     return None
 
 
+def _announce_enabled(params):
+    """Read the Developer toggle. Missing setting or legacy Params => enabled."""
+    if params is None:
+        return True
+    try:
+        value = params.get("SrnavUdpAnnounce")
+    except Exception:
+        return True
+    if value is None:
+        return True
+    if isinstance(value, (bytes, bytearray)):
+        return value.strip().lower() not in (b"", b"0", b"false")
+    return bool(value)
+
+
 def _udp_loop():
     payload = _udp_hello_payload()
+    try:
+        from openpilot.common.params import Params
+        params = Params()
+    except Exception as exc:
+        params = None
+        print("[srnav-bridge] Params unavailable -> UDP announce stays enabled: %r" % (exc,), flush=True)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -582,6 +603,7 @@ def _udp_loop():
         burst_start = 0.0
         next_announce = 0.0
         logged_ip = None
+        last_enabled = None
         while True:
             data = None
             addr = None
@@ -619,7 +641,19 @@ def _udp_loop():
                 else:
                     print("[srnav-bridge] network not ready -> wait for wlan0 IP", flush=True)
 
-            if ip and not acked and now >= next_announce:
+            enabled = _announce_enabled(params)
+            if enabled != last_enabled:
+                last_enabled = enabled
+                if enabled:
+                    acked = False
+                    logged_ip = None
+                    burst_start = now
+                    next_announce = now
+                    print("[srnav-bridge] active announce enabled", flush=True)
+                else:
+                    print("[srnav-bridge] active announce disabled -> broadcast off", flush=True)
+
+            if enabled and ip and not acked and now >= next_announce:
                 subnet_bcast = ip.rsplit(".", 1)[0] + ".255"
                 for target in (subnet_bcast, "255.255.255.255"):
                     try:

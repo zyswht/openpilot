@@ -296,6 +296,8 @@ PANELS: list[dict[str, Any]] = [
        "visible_if": {"param": "ShowAdvancedControls", "eq": "1"}},
       {"type": "bool", "param": "AdbEnabled", "label": "Enable ADB", "offroad_only": True},
       {"type": "bool", "param": "SshEnabled", "label": "Enable SSH"},
+      {"type": "bool", "param": "SrnavUdpAnnounce", "label": "C3主动UDP广播",
+       "desc": "开启后C3联网时会主动广播等待车机连接；关闭后不再主动广播，但车机仍可探测和连接。"},
       {"type": "bool", "param": "JoystickDebugMode", "label": "Joystick Debug Mode", "offroad_only": True},
       {"type": "bool", "param": "LongitudinalManeuverMode", "label": "Longitudinal Maneuver Mode",
        "visible_if": {"param": "ShowAdvancedControls", "eq": "1"}},
