@@ -133,6 +133,7 @@ class HudRendererSP(HudRenderer):
 
   def _render(self, rect: rl.Rectangle) -> None:
     super()._render(rect)
+    self.amap_guidance_renderer.render_dock(rect, bool(ui_state.torque_bar))
 
     if ui_state.torque_bar:
       torque_rect = rect

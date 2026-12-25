@@ -26,6 +26,8 @@ LANE_ICON_DIR = "/data/openpilot/srnav_bridge/lane_icons"
 
 AMAP_DARK = rl.Color(14, 21, 31, 238)
 AMAP_BORDER = rl.Color(77, 112, 138, 165)
+AMAP_DOCK = rl.Color(10, 17, 26, 200)
+AMAP_DOCK_BORDER = rl.Color(77, 112, 138, 110)
 AMAP_WHITE = rl.Color(244, 250, 255, 255)
 AMAP_MUTED = rl.Color(166, 187, 204, 255)
 AMAP_ACCENT = rl.Color(103, 215, 255, 255)
@@ -263,6 +265,41 @@ class AmapGuidanceRenderer(Widget):
   def update(self):
     self._data = _fresh_amap_state()
 
+  @staticmethod
+  def _geometry(rect):
+    """Shared geometry for the bottom dock and its lane-strip contents.
+
+    The strip sits high enough above the torque arc's worst-case top edge
+    (~774 px at 1080p, with TorqueBar scale 3.0) while the outer dock extends
+    behind the untouched original torque bar, so both read as one bottom HUD.
+    """
+    w = max(820, min(1140, int(rect.width) - 1000))
+    h = 158
+    x = rect.x + (rect.width - w) / 2
+    dock_top = rect.y + int(rect.height * 0.525)
+    y = dock_top + 22
+    dock_bottom = rect.y + int(rect.height * 0.937)
+    dock_w = min(int(rect.width) - 40, w + 120)
+    dock_x = rect.x + (rect.width - dock_w) / 2
+    return x, y, w, h, dock_x, dock_top, dock_w, dock_bottom
+
+  def render_dock(self, rect: rl.Rectangle, with_torque_bar=False):
+    """Background only; call before the original TorqueBar renders.
+
+    The untranslated TorqueBar remains the source of truth for steering angle
+    / torque feedback. This dock merely groups it visually with the lane strip.
+    """
+    data = self._data
+    if not isinstance(data, dict) or not data.get("nav_active"):
+      return
+    x, y, w, h, dock_x, dock_top, dock_w, dock_bottom = self._geometry(rect)
+    if not with_torque_bar:
+      dock_top = y - 16
+      dock_bottom = y + h + 16
+    dock = rl.Rectangle(dock_x, dock_top, dock_w, dock_bottom - dock_top)
+    rl.draw_rectangle_rounded(dock, 0.115, 18, AMAP_DOCK)
+    rl.draw_rectangle_rounded_lines_ex(dock, 0.115, 18, 2, AMAP_DOCK_BORDER)
+
   def _lane_texture(self, code):
     if code in self._lane_textures:
       return self._lane_textures[code]
@@ -320,19 +357,16 @@ class AmapGuidanceRenderer(Widget):
     if not isinstance(data, dict) or not data.get("nav_active"):
       return
 
-    # Wide strip in the lower-middle clear band: below the speed/header HUD,
-    # above the torque bar and bottom developer stats; left/right HUD widgets
-    # also stay untouched because the strip is centred and capped to 1140 px.
-    w = max(820, min(1140, int(rect.width) - 1000))
-    h = 158
-    x = rect.x + (rect.width - w) / 2
-    y = rect.y + int(rect.height * 0.64)
+    # The bottom dock (render_dock, painted before TorqueBar) supplies the
+    # unified background; this pass paints only the lane-strip contents on it.
+    x, y, w, h, _dock_x, _dock_top, _dock_w, _dock_bottom = self._geometry(rect)
     left_w = int(w * 0.36)
     right_w = int(w * 0.23)
 
-    outer = rl.Rectangle(x, y, w, h)
-    rl.draw_rectangle_rounded(outer, 0.09, 14, AMAP_DARK)
-    rl.draw_rectangle_rounded_lines_ex(outer, 0.09, 14, 2, AMAP_BORDER)
+    # A quiet separator between the navigation half and the torque half of
+    # the dock; it sits above even the worst-case torsion arc top edge.
+    _arrow_line(x + 26, y + h + 8, x + w - 26, y + h + 8, 1,
+                rl.Color(96, 126, 151, 95))
 
     icon = data.get("icon", 0)
     try:
