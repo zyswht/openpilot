@@ -14,7 +14,8 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD, get_sanitize_int_param
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MAP_DATA_AGE, LIMIT_ADAPT_ACC
-from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy, OffsetType
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy, OffsetType, Mode
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.amap_speed_limit import get_amap_speed_limit_kph
 
 SpeedLimitSource = custom.LongitudinalPlanSP.SpeedLimit.Source
 
@@ -42,6 +43,7 @@ class SpeedLimitResolver:
     self.distance_solutions = {}  # Store for distance to current speed limit start for different sources
 
     self.policy = self.params.get("SpeedLimitPolicy", return_default=True)
+    self._amap_limit_control = self.params.get("SpeedLimitMode", return_default=True) == Mode.assist
     self.policy = get_sanitize_int_param(
       "SpeedLimitPolicy",
       Policy.min().value,
@@ -92,6 +94,7 @@ class SpeedLimitResolver:
   def update_params(self):
     if self.frame % int(PARAMS_UPDATE_PERIOD / DT_MDL) == 0:
       self.policy = self.params.get("SpeedLimitPolicy", return_default=True)
+      self._amap_limit_control = self.params.get("SpeedLimitMode", return_default=True) == Mode.assist
       self.is_metric = self.params.get_bool("IsMetric")
       self.offset_type = self.params.get("SpeedLimitOffsetType", return_default=True)
       self.offset_value = self.params.get("SpeedLimitValueOffset", return_default=True)
@@ -167,10 +170,32 @@ class SpeedLimitResolver:
 
     return SpeedLimitSource.none
 
+  def _inject_amap_speed_limit(self) -> None:
+    """Opt-in high德 source via the existing map slot, only in assist mode.
+
+    The existing SpeedLimitPolicy still decides whether the map slot is used
+    and in what priority. If SunnyPilot's own map source already has a valid
+    limit, keep the more conservative (lower) value. Nothing is written back to
+    liveMapDataSP or to the vehicle command; SpeedLimitAssist and the rest of
+    the existing planner consume the resolved limit exactly as before.
+    """
+    if not self._amap_limit_control:
+      return
+    limit_kph = get_amap_speed_limit_kph()
+    if limit_kph is None:
+      return
+    amap_limit = float(limit_kph) * CV.KPH_TO_MS
+    map_limit = self.limit_solutions.get(SpeedLimitSource.map, 0.)
+    if map_limit > 0. and map_limit <= amap_limit:
+      return
+    self.limit_solutions[SpeedLimitSource.map] = amap_limit
+    self.distance_solutions[SpeedLimitSource.map] = 0.
+
   def _resolve_limit_sources(self, sm: messaging.SubMaster) -> tuple[float, float, custom.LongitudinalPlanSP.SpeedLimit.Source]:
     """Get limit solutions from each data source"""
     self._get_from_car_state(sm)
     self._get_from_map_data(sm)
+    self._inject_amap_speed_limit()
 
     source = self._get_source_solution_according_to_policy()
     speed_limit = self.limit_solutions[source] if source else 0.
