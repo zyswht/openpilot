@@ -29,6 +29,8 @@ TCP_PORT = 48611
 UDP_PORT = 48610
 VIDEO_PORT = 48612
 HEVC_PORT = 48613
+NAV_PORT = 48615
+NAV_STATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "amap_nav.json")
 VIDEO_MAGIC = b"SRVJ"
 HEVC_MAGIC = b"SRHV"
 # magic, frameId, encodeId, flags, width, height, headerLen, dataLen, timestampEof
@@ -681,12 +683,61 @@ def _udp_loop():
                     next_announce = now + ANNOUNCE_SLOW_S
 
 
+def _navi_loop():
+    """Receive Amap guidance directly from SRNav (UDP 48615).
+
+    This is a display-only state store. It never publishes cereal messages or
+    touches openpilot controls. The UI reads amap_nav.json and applies its own
+    freshness TTL; the bridge only accepts snapshots from the SRNav app.
+    """
+    last_log_key = None
+    seen = 0
+    rejected = 0
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("0.0.0.0", NAV_PORT))
+        print("[srnav-bridge] navi UDP listening", NAV_PORT, flush=True)
+        while True:
+            try:
+                data, addr = s.recvfrom(32768)
+                obj = json.loads(data.decode("utf-8"))
+                if (not isinstance(obj, dict) or obj.get("type") != "srnav_amap_navi"
+                        or obj.get("version") != 1):
+                    rejected += 1
+                    if rejected <= 5:
+                        print("[srnav-bridge] navi reject peer=%s bytes=%d" % (addr[0], len(data)), flush=True)
+                    continue
+                obj["received_at_ms"] = int(time.time() * 1000)
+                obj["received_from"] = addr[0]
+                tmp = NAV_STATE_PATH + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+                os.replace(tmp, NAV_STATE_PATH)
+                seen += 1
+                log_key = (obj.get("nav_active"), obj.get("icon"), obj.get("instruction"),
+                           obj.get("distance_m"), obj.get("road"), obj.get("speed_limit_kph"))
+                if log_key != last_log_key or seen % 30 == 1:
+                    last_log_key = log_key
+                    print("[srnav-bridge] navi #%d from=%s active=%s icon=%s dist=%s road=%s limit=%s"
+                          % (seen, addr[0], obj.get("nav_active"), obj.get("icon"),
+                             obj.get("distance_m"), obj.get("road"), obj.get("speed_limit_kph")), flush=True)
+            except (socket.timeout, TimeoutError):
+                continue
+            except Exception as exc:
+                # A malformed or oversized packet must never affect model/video.
+                rejected += 1
+                if rejected <= 10:
+                    print("[srnav-bridge] navi error %r" % (exc,), flush=True)
+                time.sleep(0.05)
+
+
 def main():
     threading.Thread(target=_publisher, daemon=True).start()
     threading.Thread(target=_tcp_loop, daemon=True).start()
     threading.Thread(target=_video_tcp_loop, daemon=True).start()
     threading.Thread(target=_video_publisher, daemon=True).start()
     threading.Thread(target=_hevc_tcp_loop, daemon=True).start()
+    threading.Thread(target=_navi_loop, daemon=True).start()
     _udp_loop()
 
 
