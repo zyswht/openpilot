@@ -10,18 +10,15 @@ from openpilot.system.ui.widgets.label import gui_label
 
 
 class PrimeWidget(Widget):
-  """Widget for displaying comma prime subscription status"""
+  """SRNav product introduction card."""
 
   PRIME_BG_COLOR = rl.Color(51, 51, 51, 255)
 
   def _render(self, rect):
-    if ui_state.prime_state.is_prime():
-      self._render_for_prime_user(rect)
-    else:
-      self._render_for_non_prime_users(rect)
+    self._render_sr_intro(rect)
 
-  def _render_for_non_prime_users(self, rect: rl.Rectangle):
-    """Renders the advertisement for non-Prime users."""
+  def _render_sr_intro(self, rect: rl.Rectangle):
+    """Renders the SRNav introduction and features card for every user."""
 
     rl.draw_rectangle_rounded(rect, 0.025, 10, self.PRIME_BG_COLOR)
 
@@ -30,34 +27,23 @@ class PrimeWidget(Widget):
     w = rect.width - 160
 
     # Title
-    gui_label(rl.Rectangle(x, y, w, 90), "SRnav介绍", 75, font_weight=FontWeight.BOLD)
+    gui_label(rl.Rectangle(x, y, w, 90), "SRNav 智能驾驶", 75, font_weight=FontWeight.BOLD)
 
     # Description with wrapping
     desc_y = y + 140
     font = gui_app.font(FontWeight.NORMAL)
-    wrapped_text = "\n".join(wrap_text(font, tr("Become a comma prime member at connect.comma.ai"), 56, int(w)))
+    description = "SRNav 车机导航与驾驶辅助系统，集成 AR 实景导航、360° 环视感知与 ADAS 安全预警，让驾驶更清楚、更安心。"
+    wrapped_text = "\n".join(wrap_text(font, description, 56, int(w)))
     text_size = measure_text_cached(font, wrapped_text, 56)
     rl.draw_text_ex(font, wrapped_text, rl.Vector2(x, desc_y), 56, 0, rl.WHITE)
 
     # Features section
     features_y = desc_y + text_size.y + 50
-    gui_label(rl.Rectangle(x, features_y, w, 50), tr("PRIME FEATURES:"), 41, font_weight=FontWeight.BOLD)
+    gui_label(rl.Rectangle(x, features_y, w, 50), "SR 主要功能：", 41, font_weight=FontWeight.BOLD)
 
     # Feature list
-    features = [tr("Remote access"), tr("24/7 LTE connectivity"), tr("1 year of drive storage"), tr("Remote snapshots")]
+    features = ["AR 实景导航", "360° 环视感知", "ADAS 安全预警", "车道保持 · ACC 状态"]
     for i, feature in enumerate(features):
       item_y = features_y + 80 + i * 65
       gui_label(rl.Rectangle(x, item_y, 100, 60), "✓", 50, color=rl.Color(70, 91, 234, 255))
       gui_label(rl.Rectangle(x + 60, item_y, w - 60, 60), feature, 50)
-
-  def _render_for_prime_user(self, rect: rl.Rectangle):
-    """Renders the prime user widget with subscription status."""
-
-    rl.draw_rectangle_rounded(rl.Rectangle(rect.x, rect.y, rect.width, 230), 0.1, 10, self.PRIME_BG_COLOR)
-
-    x = rect.x + 56
-    y = rect.y + 40
-
-    font = gui_app.font(FontWeight.BOLD)
-    rl.draw_text_ex(font, tr("✓ SUBSCRIBED"), rl.Vector2(x, y), 41, 0, rl.Color(134, 255, 78, 255))
-    rl.draw_text_ex(font, tr("comma prime"), rl.Vector2(x, y + 61), 75, 0, rl.WHITE)

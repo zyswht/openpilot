@@ -1,4 +1,4 @@
-/** Offroad home layout — Prime card, experimental banner, Firehose setup, UPDATE/ALERTS pills. */
+/** Offroad home layout — SRNav intro card, experimental banner, Firehose setup, UPDATE/ALERTS pills. */
 
 import { tr } from "./i18n.js";
 import { apiGet, apiPost } from "./api.js";
@@ -7,11 +7,11 @@ function assetUrl(rel) {
   return `/api/opui/assets/${rel.replace(/^\//, "")}`;
 }
 
-const PRIME_FEATURES = [
-  "Remote access",
-  "24/7 LTE connectivity",
-  "1 year of drive storage",
-  "Remote snapshots",
+const SR_FEATURES = [
+  "AR 实景导航",
+  "360° 环视感知",
+  "ADAS 安全预警",
+  "车道保持 · ACC 状态",
 ];
 
 const HOME_SKELETON = `
@@ -195,22 +195,13 @@ function renderPrimeCard(home) {
   if (!el) return;
   el.dataset.loaded = "1";
 
-  if (home.prime) {
-    el.innerHTML = `
-      <div class="opui-prime opui-prime--subscribed">
-        <div class="opui-prime-check">${escapeHtml(tr("✓ SUBSCRIBED"))}</div>
-        <div class="opui-prime-brand">${escapeHtml(tr("comma prime"))}</div>
-      </div>`;
-    return;
-  }
-
   el.innerHTML = `
     <div class="opui-prime opui-prime--upsell">
-      <h3 class="opui-prime-title">${escapeHtml(tr("Upgrade Now"))}</h3>
-      <p class="opui-prime-desc">${escapeHtml(tr("Become a comma prime member at connect.comma.ai"))}</p>
-      <div class="opui-prime-features-title">${escapeHtml(tr("PRIME FEATURES:"))}</div>
+      <h3 class="opui-prime-title">SRNav 智能驾驶</h3>
+      <p class="opui-prime-desc">SRNav 车机导航与驾驶辅助系统，集成 AR 实景导航、360° 环视感知与 ADAS 安全预警，让驾驶更清楚、更安心。</p>
+      <div class="opui-prime-features-title">SR 主要功能：</div>
       <ul class="opui-prime-features">
-        ${PRIME_FEATURES.map((f) => `<li><span class="opui-prime-tick">✓</span>${escapeHtml(tr(f))}</li>`).join("")}
+        ${SR_FEATURES.map((f) => `<li><span class="opui-prime-tick">✓</span>${escapeHtml(f)}</li>`).join("")}
       </ul>
     </div>`;
 }
