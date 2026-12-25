@@ -30,7 +30,7 @@ class PrimeWidget(Widget):
     w = rect.width - 160
 
     # Title
-    gui_label(rl.Rectangle(x, y, w, 90), "SRnav简介", 75, font_weight=FontWeight.BOLD)
+    gui_label(rl.Rectangle(x, y, w, 90), "SRnav介绍", 75, font_weight=FontWeight.BOLD)
 
     # Description with wrapping
     desc_y = y + 140
