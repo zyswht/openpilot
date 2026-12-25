@@ -277,7 +277,7 @@ class AmapGuidanceRenderer(Widget):
     w = max(820, min(1140, int(rect.width) - 1000))
     h = 158
     x = rect.x + (rect.width - w) / 2
-    dock_top = rect.y + int(rect.height * 0.68)
+    dock_top = rect.y + int(rect.height * 0.59)
     y = dock_top + 22
     dock_bottom = rect.y + int(rect.height * 0.942)
     dock_w = min(int(rect.width) - 40, w + 120)

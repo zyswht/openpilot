@@ -193,93 +193,192 @@ class TorqueBar(Widget):
       self._torque_filter.update(-ui_state.sm['carOutput'].actuatorsOutput.torque)
 
   def _render_compact(self, rect: rl.Rectangle) -> None:
-    """Low-profile neon semicircle torque dial for the integrated dock.
+    """Reference-HUD steering-angle scale for the integrated bottom dock.
 
-    The original filtered torque value and its fade state are used unchanged.
-    Only the drawing changes: fine cyan ticks on a shallow arc, a centre-out
-    cyan-to-blue glowing fill and a diamond cursor that moves along the arc.
-    The dial's visual height is about 65 px including the tick marks, far less
-    than the old torque arc that grew to 168 px at high torque.
+    This compact style shows real steering angle (not the normalized torque
+    utilization of the original large gray arc): a shallow gray arc band with
+    lit ticks and 5/15/45 degree labels, a white zero marker, a green actual
+    angle arc, a diamond target-angle marker and the two large live readouts.
+    The original filtered torque/alpha state is still updated by the caller.
     """
-    torque = float(np.clip(self._torque_filter.x, -1.0, 1.0))
-    alpha = float(np.clip(self._torque_line_alpha_filter.x, 0.0, 1.0))
-    track_alpha = max(alpha, 0.46)
-    cx = rect.x + rect.width / 2 + 8
-    radius = min(600.0, rect.width * 0.28)
-    base_h = min(float(rect.height), 1020.0)
-    peak_y = rect.y + base_h - 76.0
-    center_y = peak_y + radius
-    max_angle = math.radians(27.0)
+    sm = ui_state.sm
+    try:
+      actual = float(sm['carState'].steeringAngleDeg)
+    except Exception:
+      actual = 0.0
 
-    def at(angle):
-      return (cx + radius * math.sin(angle),
-              center_y - radius * math.cos(angle))
+    target = None
+    try:
+      if sm['carControl'].latActive:
+        lcs = sm['controlsState'].lateralControlState
+        kind = lcs.which()
+        if kind == 'angleState':
+          target = float(lcs.angleState.steeringAngleDeg)
+        elif kind == 'pidState':
+          target = float(lcs.pidState.steeringAngleDesiredDeg)
+    except Exception:
+      target = None
+
+    cx = rect.x + rect.width / 2 + 8
+    radius = min(860.0, rect.width * 0.40)
+    base_h = min(float(rect.height), 1020.0)
+    peak_y = rect.y + base_h - 130.0
+    center_y = peak_y + radius
+    max_angle = math.radians(24.0)
+    sin_max = math.sin(max_angle)
+
+    def at(theta):
+      return (cx + radius * math.sin(theta),
+              center_y - radius * math.cos(theta))
+
+    def angle_for_frac(frac):
+      # Reference scale: small steering angles get a larger visual share of
+      # the arc than a linear 0..45 deg protractor would give them.
+      d = min(60.0, max(0.0, float(frac)))
+      points = [(0.0, 0.0), (5.0, 0.39), (15.0, 0.65), (45.0, 0.92), (60.0, 1.0)]
+      for (a0, f0), (a1, f1) in zip(points, points[1:]):
+        if d <= a1:
+          return f0 + (f1 - f0) * (d - a0) / (a1 - a0)
+      return 1.0
+
+    def theta_for_deg(value):
+      frac = angle_for_frac(abs(float(value)))
+      return math.asin(min(1.0, frac * sin_max)), frac
 
     def seg(p0, p1, thick, color):
       rl.draw_line_ex(rl.Vector2(p0[0], p0[1]), rl.Vector2(p1[0], p1[1]), thick, color)
 
-    # Shallow arc track with a faint halo.
-    n_track = 48
-    for i in range(n_track):
-      a0 = -max_angle + 2.0 * max_angle * i / n_track
-      a1 = -max_angle + 2.0 * max_angle * (i + 1) / n_track
-      mid_u = abs((a0 + a1) * 0.5) / max_angle
-      rgb = (int(148 - 38 * mid_u), int(235 - 36 * mid_u), int(255 - 8 * mid_u))
-      seg(at(a0), at(a1), 16.0, rl.Color(rgb[0], rgb[1], rgb[2], int(30 * track_alpha)))
-      seg(at(a0), at(a1), 2.4, rl.Color(rgb[0], rgb[1], rgb[2], int(180 * track_alpha)))
+    # Wide gray/teal arc band (dark outline -> body -> thin top highlight).
+    n_band = 48
+    for i in range(n_band):
+      a0 = -max_angle + 2.0 * max_angle * i / n_band
+      a1 = -max_angle + 2.0 * max_angle * (i + 1) / n_band
+      seg(at(a0), at(a1), 22.0, rl.Color(13, 28, 35, 235))
+      seg(at(a0), at(a1), 15.0, rl.Color(68, 91, 99, 242))
+      seg(at(a0), at(a1), 2.4, rl.Color(111, 140, 145, 160))
 
-    # Lit instrument ticks; the longer ones end in a small glowing dot.
-    for i in range(33):
-      theta = -max_angle + 2.0 * max_angle * i / 32.0
-      major = (i - 16) % 4 == 0
+    # Dense white/gray radial ticks on the outside of the band. Major ticks
+    # line up with the reference scale at 0, +-5, +-15 and +-45 degrees.
+    for i in range(-36, 37):
+      f = i / 36.0
+      theta = math.asin(max(-1.0, min(1.0, f * sin_max)))
+      major = f == 0.0 or any(abs(abs(f) - v) < 0.014 for v in (0.39, 0.65, 0.92))
       r0 = radius + 8.0
-      r1 = r0 + (12.0 if major else 6.0)
-      x0 = cx + r0 * math.sin(theta)
-      y0 = center_y - r0 * math.cos(theta)
-      x1 = cx + r1 * math.sin(theta)
-      y1 = center_y - r1 * math.cos(theta)
-      tick_col = rl.Color(135, 235, 255, int(205 * track_alpha))
-      rl.draw_line_ex(rl.Vector2(x0, y0), rl.Vector2(x1, y1), 2.0, tick_col)
-      if major:
-        rl.draw_circle(int(round(x1)), int(round(y1)), 2, tick_col)
+      r1 = r0 + (17.0 if major else 6.0)
+      p0 = (cx + r0 * math.sin(theta), center_y - r0 * math.cos(theta))
+      p1 = (cx + r1 * math.sin(theta), center_y - r1 * math.cos(theta))
+      color = rl.Color(215, 229, 229, 235) if major else rl.Color(174, 195, 199, 205)
+      rl.draw_line_ex(rl.Vector2(p0[0], p0[1]), rl.Vector2(p1[0], p1[1]),
+                      2.4 if major else 1.9, color)
 
-    # Centre-out glow. Colour is sampled by absolute angle so a growing value
-    # always blends cyan near the top/centre into electric blue at the ends.
-    if abs(torque) > 0.004 and alpha > 0.01:
-      end_angle = torque * max_angle
-      n_fill = max(3, int(abs(torque) * 44.0))
-      c0 = (220, 254, 255)
-      c1 = (86, 103, 255)
+    # Scale labels sit above the tick marks, following the arc.
+    for sign in (-1.0, 1.0):
+      for frac, label in ((0.39, "5°"), (0.65, "15°"), (0.92, "45°")):
+        theta = math.asin(min(1.0, frac * sin_max))
+        label_size = 19
+        tw = measure_text_cached(self._compact_font, label, label_size).x
+        tick_tip_y = center_y - (radius + 25.0) * math.cos(theta)
+        rl.draw_text_ex(self._compact_font, label,
+                        rl.Vector2(cx + sign * frac * radius * sin_max - tw / 2,
+                                   tick_tip_y - 8.0 - label_size * 1.12),
+                        label_size, 0, rl.Color(200, 220, 223, 240))
+
+    # Bright white zero marker.
+    rl.draw_line_ex(rl.Vector2(cx, peak_y - 35), rl.Vector2(cx, peak_y + 31), 8,
+                    rl.Color(198, 234, 230, 58))
+    rl.draw_line_ex(rl.Vector2(cx, peak_y - 33), rl.Vector2(cx, peak_y + 28), 3.2,
+                    rl.Color(242, 250, 247, 255))
+
+    # Green actual-angle arc from zero to the current steering angle.
+    actual_mag, actual_frac = theta_for_deg(actual)
+    if abs(actual) > 0.04:
+      # openpilot: negative angle = right. Our arc has positive theta to the
+      # right, so the visual sign is the opposite of the steering-angle sign.
+      actual_tw = -actual_mag if actual > 0 else actual_mag
+      n_fill = max(3, int(actual_frac * 30.0))
       for i in range(n_fill):
-        a0 = end_angle * i / n_fill
-        a1 = end_angle * (i + 1) / n_fill
-        t = abs((a0 + a1) * 0.5) / max_angle
-        cr = int(c0[0] + (c1[0] - c0[0]) * t)
-        cg = int(c0[1] + (c1[1] - c0[1]) * t)
-        cb = int(c0[2] + (c1[2] - c0[2]) * t)
-        seg(at(a0), at(a1), 17.0, rl.Color(cr, cg, cb, int(42 * alpha)))
-        seg(at(a0), at(a1), 9.0, rl.Color(cr, cg, cb, int(120 * alpha)))
-        seg(at(a0), at(a1), 4.0, rl.Color(min(255, cr + 20), min(255, cg + 20), min(255, cb + 12),
-                                         int(255 * alpha)))
+        a0 = actual_tw * i / n_fill
+        a1 = actual_tw * (i + 1) / n_fill
+        seg(at(a0), at(a1), 20.0, rl.Color(47, 238, 164, 62))
+        seg(at(a0), at(a1), 11.0, rl.Color(57, 245, 174, 120))
+        seg(at(a0), at(a1), 4.6, rl.Color(82, 255, 197, 255))
 
-    # Travelling diamond cursor with a small neon halo. At neutral it sits at
-    # the top/centre; the dim state still leaves the instrument readable.
-    ux, uy = at(torque * max_angle)
-    rl.draw_circle(int(round(ux)), int(round(uy)), 15, rl.Color(60, 205, 255, int(46 * track_alpha)))
-    rl.draw_circle(int(round(ux)), int(round(uy)), 8, rl.Color(139, 234, 255, int(150 * track_alpha)))
-    r = 5.5
-    white = rl.Color(238, 252, 255, int(255 * track_alpha))
-    rl.draw_triangle(rl.Vector2(ux, uy - r), rl.Vector2(ux + r, uy), rl.Vector2(ux, uy + r), white)
-    rl.draw_triangle(rl.Vector2(ux, uy - r), rl.Vector2(ux, uy + r), rl.Vector2(ux - r, uy), white)
+      # Bright cap on the actual-angle end of the green arc.
+      ep = at(actual_tw)
+      rl.draw_circle(int(round(ep[0])), int(round(ep[1])), 7, rl.Color(72, 255, 193, 240))
 
-    # Live numeric readout inside the arc, HUD-style.
-    pct = int(round(abs(torque) * 100.0))
-    direction = "右" if torque > 0.03 else ("左" if torque < -0.03 else "")
-    readout = f"扭矩 {direction} {pct}%" if direction else f"扭矩 {pct}%"
-    tw = measure_text_cached(self._compact_font, readout, 26).x
-    rl.draw_text_ex(self._compact_font, readout,
-                    rl.Vector2(cx - tw / 2, peak_y + 25),
-                    26, 0, rl.Color(166, 239, 255, int(245 * track_alpha)))
+    # Target-angle diamond (hollow, like the reference HUD).
+    if target is not None:
+      target_mag, _ = theta_for_deg(target)
+      target_theta = -target_mag if target > 0 else target_mag
+      tx, ty = at(target_theta)
+      ty += 8.0
+      rr = 10.0
+      pts = [(tx, ty - rr), (tx + rr, ty), (tx, ty + rr), (tx - rr, ty)]
+      for p0, p1 in zip(pts, pts[1:] + pts[:1]):
+        rl.draw_line_ex(rl.Vector2(p0[0], p0[1]), rl.Vector2(p1[0], p1[1]), 2.8,
+                        rl.Color(244, 249, 245, 255))
+
+    # Large two-column readout below the scale:
+    #   | 实角  右 7.3°    |   ◇ 目标  右 5.8°
+    def direction(value):
+      if abs(value) < 0.05:
+        return ""
+      # openpilot steeringAngleDeg: negative = right, positive = left.
+      return "右" if value < 0 else "左"
+
+    def value_text(value):
+      if value is None:
+        return "-"
+      word = direction(value)
+      return (word + " " if word else "") + f"{abs(value):.1f}°"
+
+    actual_text = value_text(actual)
+    target_text = value_text(target)
+    value_size = 34
+    label_size = 22
+    row_y = peak_y + 84.0
+    label_y = row_y + 5.0
+    label_actual = "实角"
+    label_target = "目标"
+    la = measure_text_cached(self._compact_font, label_actual, label_size).x
+    va = measure_text_cached(self._compact_font, actual_text, value_size).x
+    lt = measure_text_cached(self._compact_font, label_target, label_size).x
+    vt = measure_text_cached(self._compact_font, target_text, value_size).x
+    marker_w, dia_w, gap1, gap2, div_gap = 5.0, 15.0, 10.0, 10.0, 16.0
+    left_w = marker_w + gap1 + la + gap2 + va
+    right_w = dia_w + gap1 + lt + gap2 + vt
+    xx = cx - (left_w + div_gap * 2 + right_w) / 2.0
+
+    # left: green vertical tick + 实角 + large actual angle
+    rl.draw_rectangle_rounded(rl.Rectangle(xx, row_y + 5, marker_w, value_size - 2), 0.5, 4,
+                              rl.Color(78, 255, 186, 255))
+    xx += marker_w + gap1
+    rl.draw_text_ex(self._compact_font, label_actual, rl.Vector2(xx, label_y), label_size, 0,
+                    rl.Color(186, 205, 204, 245))
+    xx += la + gap2
+    rl.draw_text_ex(self._compact_font, actual_text, rl.Vector2(xx, row_y), value_size, 0,
+                    rl.Color(244, 248, 242, 255))
+    xx += va + div_gap
+
+    # divider
+    rl.draw_line_ex(rl.Vector2(xx, row_y + 3), rl.Vector2(xx, row_y + value_size + 3), 1.5,
+                    rl.Color(110, 137, 138, 160))
+    xx += div_gap
+
+    # right: hollow diamond + 目标 + large target angle
+    dcx, dcy = xx + dia_w / 2, row_y + value_size / 2 + 1
+    dr = 7.0
+    dpts = [(dcx, dcy - dr), (dcx + dr, dcy), (dcx, dcy + dr), (dcx - dr, dcy)]
+    for p0, p1 in zip(dpts, dpts[1:] + dpts[:1]):
+      rl.draw_line_ex(rl.Vector2(p0[0], p0[1]), rl.Vector2(p1[0], p1[1]), 1.8,
+                      rl.Color(185, 229, 218, 245))
+    xx += dia_w + gap1
+    rl.draw_text_ex(self._compact_font, label_target, rl.Vector2(xx, label_y), label_size, 0,
+                    rl.Color(186, 205, 204, 245))
+    xx += lt + gap2
+    rl.draw_text_ex(self._compact_font, target_text, rl.Vector2(xx, row_y), value_size, 0,
+                    rl.Color(244, 248, 242, 255))
 
   def _render(self, rect: rl.Rectangle) -> None:
     if self._compact:
