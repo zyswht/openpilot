@@ -1,9 +1,13 @@
-"""Amap-style read-only guidance card fed directly by SRNav.
+"""Amap-style lane-level guidance strip fed directly by SRNav.
 
-SRNav receives the stock Amap Auto broadcasts on the 7870/6225 head unit and
-posts a normalized snapshot to srnav_c3_bridge (UDP 48615). This widget only
-reads amap_nav.json and draws a freshness-limited navigation card in the C3
-onroad HUD. It does not publish cereal messages or touch driving controls.
+SRNav receives the stock Amap Auto broadcasts (navigation, lane guidance and
+speed-limit fields) and posts a normalized snapshot to srnav_c3_bridge on UDP
+48615. This module only reads that display state; it never publishes cereal
+messages or changes driving controls.
+
+The strip is deliberately wide and shallow so it can show the current maneuver
+on the left and the ordered lane arrows from high德 drive_way_info in the
+middle, leaving room for the remaining/arrival information on the right.
 """
 import json
 import math
@@ -18,13 +22,65 @@ from openpilot.system.ui.widgets import Widget
 
 AMAP_STATE_PATH = "/data/openpilot/srnav_bridge/amap_nav.json"
 AMAP_STATE_TTL_S = 3.5
+LANE_ICON_DIR = "/data/openpilot/srnav_bridge/lane_icons"
 
-AMAP_DARK = rl.Color(18, 24, 35, 242)
-AMAP_LIGHT = rl.Color(231, 237, 242, 250)
+AMAP_DARK = rl.Color(14, 21, 31, 238)
+AMAP_BORDER = rl.Color(77, 112, 138, 165)
 AMAP_WHITE = rl.Color(244, 250, 255, 255)
 AMAP_MUTED = rl.Color(166, 187, 204, 255)
 AMAP_ACCENT = rl.Color(103, 215, 255, 255)
-AMAP_INK = rl.Color(20, 30, 42, 255)
+AMAP_GREEN = rl.Color(103, 239, 159, 255)
+AMAP_GREEN_BG = rl.Color(42, 155, 103, 72)
+
+_state_cache = {"last_check": 0.0, "last_stat": None, "data": None}
+
+
+def _fresh_amap_state():
+  """Return the display snapshot if fresh, otherwise None (0.2s read cache).
+
+  Kept module-level so the guidance strip and the speed-limit display fallback
+  share one cheap file read in the same UI frame.
+  """
+  now = time.monotonic()
+  if now - _state_cache["last_check"] >= 0.2:
+    _state_cache["last_check"] = now
+    try:
+      st = os.stat(AMAP_STATE_PATH)
+    except OSError:
+      _state_cache["last_stat"] = None
+      _state_cache["data"] = None
+    else:
+      signature = (st.st_mtime_ns, st.st_size)
+      if signature != _state_cache["last_stat"]:
+        _state_cache["last_stat"] = signature
+        try:
+          with open(AMAP_STATE_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+          _state_cache["data"] = data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+          _state_cache["data"] = None
+  data = _state_cache["data"]
+  if not isinstance(data, dict):
+    return None
+  try:
+    age_s = time.time() - float(data.get("received_at_ms", 0)) / 1000.0
+  except (TypeError, ValueError, OverflowError):
+    return None
+  if age_s < -1.0 or age_s > AMAP_STATE_TTL_S:
+    return None
+  return data
+
+
+def get_amap_speed_limit_kph():
+  """Fresh high德 limit in km/h, or None. For the UI-only display fallback."""
+  data = _fresh_amap_state()
+  if not isinstance(data, dict):
+    return None
+  try:
+    limit = int(data.get("speed_limit_kph", -1))
+  except (TypeError, ValueError, OverflowError):
+    return None
+  return limit if limit > 0 else None
 
 
 def _text(value, fallback=""):
@@ -73,6 +129,13 @@ def _truncate(font, text, size, max_width):
   return cut + "…"
 
 
+def _fit_font(font, text, start, minimum, max_width):
+  size = start
+  while size > minimum and measure_text_cached(font, text, size).x > max_width:
+    size -= 1
+  return size
+
+
 def _arrow_line(x1, y1, x2, y2, thick, color):
   rl.draw_line_ex(rl.Vector2(x1, y1), rl.Vector2(x2, y2), thick, color)
 
@@ -99,7 +162,6 @@ def _draw_maneuver_arrow(icon, cx, cy, size, color):
   def line(points):
     for (x1, y1), (x2, y2) in zip(points, points[1:]):
       _arrow_line(cx + x1 * s, cy + y1 * s, cx + x2 * s, cy + y2 * s, thick, color)
-    # Round the bends/arc joins so the thick stroke stays seamless.
     for x, y in points[1:-1]:
       rl.draw_circle(int(round(cx + x * s)), int(round(cy + y * s)), thick * 0.5, color)
 
@@ -107,7 +169,6 @@ def _draw_maneuver_arrow(icon, cx, cy, size, color):
     _arrow_head(cx + x * s, cy + y * s, dx, dy, length * s, width * s, color)
 
   if icon == 8:
-    # U-turn: climb the right leg, arc over the top, come down the left leg.
     pts = [(45, 50), (45, -10)]
     for i in range(1, 13):
       a = math.radians(-180.0 * i / 12.0)
@@ -140,150 +201,226 @@ def _draw_maneuver_arrow(icon, cx, cy, size, color):
                   cx + math.cos(a1) * 31 * s, cy + math.sin(a1) * 31 * s, thick, color)
     rl.draw_circle(int(cx), int(cy), 8 * s, color)
     return
-  # Straight (also used for unknown/unsupported codes).
   line([(0, 50), (0, -18)])
   head(0, -49, 0, -1, 31, 46)
 
 
+def _lane_code(value):
+  raw = str(value).strip()
+  if not raw:
+    return None
+  try:
+    return int(raw)
+  except ValueError:
+    pass
+  try:
+    return int(raw.rsplit("_", 1)[-1])
+  except (ValueError, IndexError):
+    return None
+
+
+def _parse_drive_way(raw):
+  """Parse high德 13012 EXTRA_DRIVE_WAY into ordered (icon_code, advised)."""
+  if not isinstance(raw, str) or not raw.strip():
+    return []
+  try:
+    root = json.loads(raw)
+  except (TypeError, ValueError):
+    return []
+  if not isinstance(root, dict) or not root.get("drive_way_enabled"):
+    return []
+  info = root.get("drive_way_info")
+  if not isinstance(info, list):
+    return []
+  entries = []
+  for pos, item in enumerate(info):
+    if not isinstance(item, dict):
+      continue
+    try:
+      order = int(item.get("drive_way_number", pos))
+    except (TypeError, ValueError):
+      order = pos
+    code = _lane_code(item.get("drive_way_lane_Back_icon", ""))
+    if code is None:
+      continue
+    advised_raw = item.get("trafficLaneAdvised", False)
+    advised = (advised_raw is True or advised_raw == 1
+               or str(advised_raw).strip().lower() in ("1", "true"))
+    entries.append((order, pos, code, advised))
+  entries.sort(key=lambda e: (e[0], e[1]))
+  return [(code, advised) for _, _, code, advised in entries]
+
+
 class AmapGuidanceRenderer(Widget):
-  """Amap-like navigation card in the C3 onroad HUD (display only)."""
+  """Wide, shallow high德-style lane-level navigation strip (display only)."""
 
   def __init__(self):
     super().__init__()
     self._font = gui_app.font(FontWeight.SEMI_BOLD)
-    # Keep the already-proven CJK-capable semibold face for the big action text.
-    self._font_bold = self._font
     self._data = None
-    self._last_check = 0.0
-    self._last_stat = None
+    self._lane_textures = {}
 
   def update(self):
-    now = time.monotonic()
-    if now - self._last_check < 0.2:
-      return
-    self._last_check = now
+    self._data = _fresh_amap_state()
+
+  def _lane_texture(self, code):
+    if code in self._lane_textures:
+      return self._lane_textures[code]
+    path = os.path.join(LANE_ICON_DIR, f"lane_pdf_{int(code)}.png")
     try:
-      st = os.stat(AMAP_STATE_PATH)
-    except OSError:
-      self._data = None
-      self._last_stat = None
+      texture = rl.load_texture(path)
+      if getattr(texture, "id", 0) <= 0:
+        texture = None
+    except Exception:
+      texture = None
+    self._lane_textures[code] = texture
+    return texture
+
+  def _draw_lanes(self, x, y, width, height, lanes):
+    if not lanes:
+      message = "暂无路口车道数据"
+      size = 23
+      tw = measure_text_cached(self._font, message, size).x
+      rl.draw_text_ex(self._font, message,
+                      rl.Vector2(x + (width - tw) / 2, y + (height - size) / 2),
+                      size, 0, AMAP_MUTED)
       return
-    signature = (st.st_mtime_ns, st.st_size)
-    if signature != self._last_stat:
-      self._last_stat = signature
-      try:
-        with open(AMAP_STATE_PATH, encoding="utf-8") as f:
-          data = json.load(f)
-        self._data = data if isinstance(data, dict) else None
-      except (OSError, ValueError):
-        self._data = None
-    data = self._data
-    if not isinstance(data, dict):
-      return
-    try:
-      age_s = time.time() - float(data.get("received_at_ms", 0)) / 1000.0
-    except (TypeError, ValueError, OverflowError):
-      self._data = None
-      return
-    if age_s < -1.0 or age_s > AMAP_STATE_TTL_S:
-      self._data = None
+
+    lanes = lanes[:8]
+    n = len(lanes)
+    gap = 12.0
+    lane_h = min(78.0, height - 34.0)
+    lane_w = lane_h * 53.0 / 70.0
+    total = n * lane_w + gap * (n - 1)
+    if total > width:
+      ratio = width / total
+      lane_h *= ratio
+      lane_w *= ratio
+      gap *= ratio
+      total = n * lane_w + gap * (n - 1)
+    start = x + (width - total) / 2
+    top = y + (height - lane_h) / 2
+    for i, (code, advised) in enumerate(lanes):
+      ix = start + i * (lane_w + gap)
+      tint = AMAP_GREEN if advised else AMAP_WHITE
+      if advised:
+        pad = 4.0
+        rl.draw_rectangle_rounded(
+          rl.Rectangle(ix - pad, top - pad, lane_w + pad * 2, lane_h + pad * 2),
+          0.22, 10, AMAP_GREEN_BG)
+      texture = self._lane_texture(code)
+      if texture is None:
+        continue
+      src = rl.Rectangle(0, 0, texture.width, texture.height)
+      dest = rl.Rectangle(ix, top, lane_w, lane_h)
+      rl.draw_texture_pro(texture, src, dest, rl.Vector2(0, 0), 0.0, tint)
 
   def _render(self, rect: rl.Rectangle):
     data = self._data
     if not isinstance(data, dict) or not data.get("nav_active"):
       return
 
-    # Deliberately below the top-left MAX/set-speed stack, clear of the large
-    # centre speed readout. This is the same top-left region as Amap's own HUD.
-    w, h = 560, 300
-    x = rect.x + 34
-    y = rect.y + 258
-    body_h = 236
-    footer_h = h - body_h
+    # Wide strip in the lower-middle clear band: below the speed/header HUD,
+    # above the torque bar and bottom developer stats; left/right HUD widgets
+    # also stay untouched because the strip is centred and capped to 1140 px.
+    w = max(820, min(1140, int(rect.width) - 1000))
+    h = 158
+    x = rect.x + (rect.width - w) / 2
+    y = rect.y + int(rect.height * 0.64)
+    left_w = int(w * 0.36)
+    right_w = int(w * 0.23)
 
     outer = rl.Rectangle(x, y, w, h)
-    rl.draw_rectangle_rounded(outer, 0.11, 16, AMAP_LIGHT)
-    top = rl.Rectangle(x, y, w, body_h)
-    rl.draw_rectangle_rounded(top, 0.13, 16, AMAP_DARK)
-    # Square off only the bottom edge of the dark body so the light footer
-    # forms a clean status strip (like the Amap card's distance/time footer).
-    rl.draw_rectangle(x + 1, y + 32, w - 2, body_h - 32, AMAP_DARK)
+    rl.draw_rectangle_rounded(outer, 0.09, 14, AMAP_DARK)
+    rl.draw_rectangle_rounded_lines_ex(outer, 0.09, 14, 2, AMAP_BORDER)
 
     icon = data.get("icon", 0)
     try:
       icon = int(icon)
     except (TypeError, ValueError):
       icon = 0
-    arrow_cx = x + 91
-    arrow_cy = y + 112
-    _draw_maneuver_arrow(icon, arrow_cx, arrow_cy, 118, AMAP_WHITE)
+    arrow_cx = x + max(60, int(w * 0.057))
+    arrow_cy = y + h / 2 + 2
+    _draw_maneuver_arrow(icon, arrow_cx, arrow_cy, 92, AMAP_WHITE)
 
-    tx = x + 182
-    max_text_w = x + w - 24 - tx
-    rl.draw_text_ex(self._font, "高德领航", rl.Vector2(tx, y + 12), 25, 0, AMAP_ACCENT)
+    tx = x + int(w * 0.112)
+    max_left_text_w = left_w - (tx - x) - 10
+    rl.draw_text_ex(self._font, "高德领航", rl.Vector2(tx, y + 9), 19, 0, AMAP_ACCENT)
 
     instruction = _text(data.get("instruction"), "直行")
     distance = _km(data.get("distance_m"))
-    i_size = 64
-    d_size = 54
-    while i_size > 42:
-      iw = measure_text_cached(self._font_bold, instruction, i_size).x
-      dw = measure_text_cached(self._font_bold, distance, d_size).x if distance else 0
-      if iw + dw + (16 if distance else 0) <= max_text_w:
-        break
-      i_size -= 2
-      d_size -= 2
-    rl.draw_text_ex(self._font_bold, instruction, rl.Vector2(tx, y + 42), i_size, 0, AMAP_WHITE)
+    i_size = _fit_font(self._font, instruction, 50, 36, max_left_text_w)
+    d_size = _fit_font(self._font, distance, 43, 30, max_left_text_w - i_size * len(instruction) * 0.7) if distance else 0
+    iw = measure_text_cached(self._font, instruction, i_size).x
+    dw = measure_text_cached(self._font, distance, d_size).x if distance else 0
+    while i_size > 38 and iw + dw + (10 if distance else 0) > max_left_text_w:
+      i_size -= 1
+      d_size = max(30, d_size - 1)
+      iw = measure_text_cached(self._font, instruction, i_size).x
+      dw = measure_text_cached(self._font, distance, d_size).x if distance else 0
+    rl.draw_text_ex(self._font, instruction, rl.Vector2(tx, y + 29), i_size, 0, AMAP_WHITE)
     if distance:
-      dw = measure_text_cached(self._font_bold, distance, d_size).x
-      # Vertically align the smaller distance with the large instruction.
-      rl.draw_text_ex(self._font_bold, distance,
-                      rl.Vector2(x + w - 24 - dw, y + 52 + (i_size - d_size) * 0.5),
+      rl.draw_text_ex(self._font, distance,
+                      rl.Vector2(x + left_w - 14 - dw, y + 37 + (i_size - d_size) * 0.5),
                       d_size, 0, AMAP_WHITE)
 
     road = _text(data.get("road")) or _text(data.get("current_road"))
     if road:
       prefix = "进入 "
-      pw = measure_text_cached(self._font, prefix, 35).x
-      rl.draw_text_ex(self._font, prefix, rl.Vector2(tx, y + 124), 35, 0, AMAP_MUTED)
-      road_size = 35
-      while road_size > 25 and measure_text_cached(self._font, road, road_size).x > max_text_w - pw:
-        road_size -= 2
-      road = _truncate(self._font, road, road_size, max_text_w - pw)
-      rl.draw_text_ex(self._font, road, rl.Vector2(tx + pw, y + 124), road_size, 0, AMAP_WHITE)
+      p_size = 29
+      pw = measure_text_cached(self._font, prefix, p_size).x
+      rl.draw_text_ex(self._font, prefix, rl.Vector2(tx, y + 91), p_size, 0, AMAP_MUTED)
+      road_size = _fit_font(self._font, road, p_size, 21, max_left_text_w - pw)
+      road = _truncate(self._font, road, road_size, max_left_text_w - pw)
+      rl.draw_text_ex(self._font, road, rl.Vector2(tx + pw, y + 91), road_size, 0, AMAP_WHITE)
 
     destination = _text(data.get("destination"))
     if destination:
-      dest = _truncate(self._font, "终点 " + destination, 24, max_text_w)
-      rl.draw_text_ex(self._font, dest, rl.Vector2(tx, y + 172), 24, 0, AMAP_MUTED)
+      dest = _truncate(self._font, "终点 " + destination, 19, max_left_text_w)
+      rl.draw_text_ex(self._font, dest, rl.Vector2(tx, y + 128), 19, 0, AMAP_MUTED)
 
-    # Light footer: remaining distance / time / estimated clock arrival / limit.
-    footer = []
+    # Thin separators keep the three data zones (maneuver / lanes / trip)
+    # readable without looking like three separate cards.
+    sep_color = rl.Color(96, 126, 151, 95)
+    sep_top, sep_bottom = y + 18, y + h - 18
+    _arrow_line(x + left_w + 5, sep_top, x + left_w + 5, sep_bottom, 2, sep_color)
+    _arrow_line(x + w - right_w - 5, sep_top, x + w - right_w - 5, sep_bottom, 2, sep_color)
+
+    lanes = _parse_drive_way(data.get("drive_way"))
+    lane_x = x + left_w + 15
+    lane_w_available = w - left_w - right_w - 30
+    self._draw_lanes(lane_x, y + 4, lane_w_available, h - 8, lanes)
+
+    # Right: remaining distance/time, estimated arrival clock and high德 limit.
+    rtx = x + w - right_w + 12
+    rt_max_w = right_w - 26
     remaining = _km(data.get("route_remaining_m"))
     try:
       remain_s = int(data.get("route_remaining_s", -1))
     except (TypeError, ValueError):
       remain_s = -1
-    if remaining:
-      footer.append(remaining)
     travel = _duration(remain_s)
-    if travel:
-      footer.append(travel)
+    top_line = " · ".join(p for p in (remaining, travel) if p)
+    if top_line:
+      t_size = _fit_font(self._font, top_line, 28, 20, rt_max_w)
+      rl.draw_text_ex(self._font, top_line, rl.Vector2(rtx, y + 20), t_size, 0, AMAP_WHITE)
     if 0 <= remain_s < 48 * 3600:
-      footer.append(time.strftime("%H:%M", time.localtime(time.time() + remain_s)) + "到")
+      arrival = time.strftime("%H:%M", time.localtime(time.time() + remain_s)) + "到"
+      rl.draw_text_ex(self._font, arrival, rl.Vector2(rtx, y + 58), 25, 0, AMAP_MUTED)
+
     try:
       limit = int(data.get("speed_limit_kph", -1))
     except (TypeError, ValueError):
       limit = -1
     if limit > 0:
-      footer.append(f"限速{limit}")
-    footer_text = " · ".join(footer)
-    if not footer_text:
-      footer_text = "高德实时导航"
-    f_size = 33
-    while f_size > 23 and measure_text_cached(self._font, footer_text, f_size).x > w - 44:
-      f_size -= 1
-    if measure_text_cached(self._font, footer_text, f_size).x > w - 44:
-      footer_text = _truncate(self._font, footer_text, f_size, w - 44)
-    rl.draw_text_ex(self._font, footer_text, rl.Vector2(x + 22, y + body_h + (footer_h - f_size) // 2),
-                    f_size, 0, AMAP_INK)
+      cx = x + w - 37
+      cy = y + h - 36
+      r = 26
+      rl.draw_circle(int(round(cx)), int(round(cy)), r + 4, rl.Color(231, 67, 67, 255))
+      rl.draw_circle(int(round(cx)), int(round(cy)), r, rl.Color(246, 249, 252, 255))
+      limit_text = str(limit)
+      l_size = 27 if len(limit_text) <= 2 else 24
+      tw = measure_text_cached(self._font, limit_text, l_size).x
+      rl.draw_text_ex(self._font, limit_text,
+                      rl.Vector2(cx - tw / 2, cy - l_size * 0.62),
+                      l_size, 0, rl.Color(20, 28, 38, 255))

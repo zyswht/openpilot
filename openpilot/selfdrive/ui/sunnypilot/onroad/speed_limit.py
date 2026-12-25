@@ -13,6 +13,7 @@ from openpilot.cereal import custom
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.onroad.hud_renderer import UI_CONFIG
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.sunnypilot.onroad.amap_guidance import get_amap_speed_limit_kph
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode as SpeedLimitMode
 from openpilot.common.hardware import HARDWARE
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -145,6 +146,22 @@ class SpeedLimitRenderer(Widget, SpeedLimitAlertRenderer):
       self.speed_limit_final_last = resolver.speedLimitFinalLast * self.speed_conv
       self.speed_limit_source = resolver.source
       self.speed_limit_assist_state = assist.state
+
+      # Display-only fallback: SunnyPilot's own sources can both be invalid
+      # (the red ring then shows '--'). SRNav already forwards Amap's
+      # LIMITED_SPEED in amap_nav.json; use it for the UI value only when the
+      # original resolver has no valid current or held limit. Never write this
+      # back to longitudinalPlanSP or the speed-limit controller/planner.
+      if not (self.speed_limit_valid or self.speed_limit_last_valid):
+        amap_kph = get_amap_speed_limit_kph()
+        if amap_kph is not None:
+          amap_limit = amap_kph / 3.6 * self.speed_conv
+          self.speed_limit = amap_limit
+          self.speed_limit_last = amap_limit
+          self.speed_limit_final_last = amap_limit
+          self.speed_limit_valid = True
+          self.speed_limit_last_valid = True
+          self.speed_limit_source = SpeedLimitSource.map
 
     if sm.updated["liveMapDataSP"]:
       lmd = sm["liveMapDataSP"]
