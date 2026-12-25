@@ -220,11 +220,11 @@ class TorqueBar(Widget):
       target = None
 
     cx = rect.x + rect.width / 2 + 8
-    radius = min(860.0, rect.width * 0.40)
+    radius = min(610.0, rect.width * 0.283)
     base_h = min(float(rect.height), 1020.0)
-    peak_y = rect.y + base_h - 130.0
+    peak_y = rect.y + base_h - 122.0
     center_y = peak_y + radius
-    max_angle = math.radians(24.0)
+    max_angle = math.radians(35.0)
     sin_max = math.sin(max_angle)
 
     def at(theta):
@@ -337,18 +337,25 @@ class TorqueBar(Widget):
     target_text = value_text(target)
     value_size = 34
     label_size = 22
-    row_y = peak_y + 84.0
+    row_y = peak_y + 4.0
     label_y = row_y + 5.0
     label_actual = "实角"
     label_target = "目标"
     la = measure_text_cached(self._compact_font, label_actual, label_size).x
-    va = measure_text_cached(self._compact_font, actual_text, value_size).x
     lt = measure_text_cached(self._compact_font, label_target, label_size).x
-    vt = measure_text_cached(self._compact_font, target_text, value_size).x
     marker_w, dia_w, gap1, gap2, div_gap = 5.0, 15.0, 10.0, 10.0, 16.0
-    left_w = marker_w + gap1 + la + gap2 + va
-    right_w = dia_w + gap1 + lt + gap2 + vt
-    xx = cx - (left_w + div_gap * 2 + right_w) / 2.0
+    # Put the actual and target blocks in the empty spaces to the left/right
+    # of the arc (as annotated by the user), so the dial can reach the bottom.
+    while True:
+      va = measure_text_cached(self._compact_font, actual_text, value_size).x
+      vt = measure_text_cached(self._compact_font, target_text, value_size).x
+      left_w = marker_w + gap1 + la + gap2 + va
+      right_w = dia_w + gap1 + lt + gap2 + vt
+      if (left_w <= 248.0 and right_w <= 248.0) or value_size <= 26:
+        break
+      value_size -= 2
+      label_y = row_y + (value_size - label_size) * 0.4
+    xx = cx - 470.0 - left_w / 2.0
 
     # left: green vertical tick + 实角 + large actual angle
     rl.draw_rectangle_rounded(rl.Rectangle(xx, row_y + 5, marker_w, value_size - 2), 0.5, 4,
@@ -359,14 +366,8 @@ class TorqueBar(Widget):
     xx += la + gap2
     rl.draw_text_ex(self._compact_font, actual_text, rl.Vector2(xx, row_y), value_size, 0,
                     rl.Color(244, 248, 242, 255))
-    xx += va + div_gap
-
-    # divider
-    rl.draw_line_ex(rl.Vector2(xx, row_y + 3), rl.Vector2(xx, row_y + value_size + 3), 1.5,
-                    rl.Color(110, 137, 138, 160))
-    xx += div_gap
-
     # right: hollow diamond + 目标 + large target angle
+    xx = cx + 470.0 - right_w / 2.0
     dcx, dcy = xx + dia_w / 2, row_y + value_size / 2 + 1
     dr = 7.0
     dpts = [(dcx, dcy - dr), (dcx + dr, dcy), (dcx, dcy + dr), (dcx - dr, dcy)]
