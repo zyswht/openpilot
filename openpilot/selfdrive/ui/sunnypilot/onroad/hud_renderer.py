@@ -38,7 +38,7 @@ class HudRendererSP(HudRenderer):
     self.turn_signal_controller = TurnSignalController()
     self.circular_alerts_renderer = CircularAlertsRenderer()
     self.speed_renderer = SpeedRenderer()
-    self._torque_bar = TorqueBar(scale=3.0, always=True)
+    self._torque_bar = TorqueBar(scale=3.0, always=True, compact=True)
 
     self.pcm_cruise_speed: bool = True
     self.show_icbm_status: bool = False

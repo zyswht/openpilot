@@ -148,11 +148,12 @@ DEFAULT_MAX_LAT_ACCEL = 3.0  # m/s^2
 
 
 class TorqueBar(Widget):
-  def __init__(self, demo: bool = False, scale: float = 1.0, always: bool = False):
+  def __init__(self, demo: bool = False, scale: float = 1.0, always: bool = False, compact: bool = False):
     super().__init__()
     self._demo = demo
     self._scale = scale
     self._always = always
+    self._compact = compact
     self._torque_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._torque_line_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
 
@@ -189,7 +190,93 @@ class TorqueBar(Widget):
     else:
       self._torque_filter.update(-ui_state.sm['carOutput'].actuatorsOutput.torque)
 
+  def _render_compact(self, rect: rl.Rectangle) -> None:
+    """Low-profile neon semicircle torque dial for the integrated dock.
+
+    The original filtered torque value and its fade state are used unchanged.
+    Only the drawing changes: fine cyan ticks on a shallow arc, a centre-out
+    cyan-to-blue glowing fill and a diamond cursor that moves along the arc.
+    The dial's visual height is about 55 px including the tick marks, far less
+    than the old torque arc that grew to 168 px at high torque.
+    """
+    torque = float(np.clip(self._torque_filter.x, -1.0, 1.0))
+    alpha = float(np.clip(self._torque_line_alpha_filter.x, 0.0, 1.0))
+    track_alpha = max(alpha, 0.32)
+    cx = rect.x + rect.width / 2 + 8
+    radius = min(760.0, rect.width * 0.36)
+    base_h = min(float(rect.height), 1020.0)
+    peak_y = rect.y + base_h - 68.0
+    center_y = peak_y + radius
+    max_angle = math.radians(22.0)
+
+    def at(angle):
+      return (cx + radius * math.sin(angle),
+              center_y - radius * math.cos(angle))
+
+    def seg(p0, p1, thick, color):
+      rl.draw_line_ex(rl.Vector2(p0[0], p0[1]), rl.Vector2(p1[0], p1[1]), thick, color)
+
+    # Shallow arc track with a faint halo.
+    n_track = 40
+    for i in range(n_track):
+      a0 = -max_angle + 2.0 * max_angle * i / n_track
+      a1 = -max_angle + 2.0 * max_angle * (i + 1) / n_track
+      mid_u = abs((a0 + a1) * 0.5) / max_angle
+      rgb = (int(128 - 65 * mid_u), int(222 - 67 * mid_u), int(238 - 28 * mid_u))
+      seg(at(a0), at(a1), 13.0, rl.Color(rgb[0], rgb[1], rgb[2], int(16 * track_alpha)))
+      seg(at(a0), at(a1), 1.8, rl.Color(rgb[0], rgb[1], rgb[2], int(125 * track_alpha)))
+
+    # Fine instrument ticks, longer at the centre and every fourth mark.
+    for i in range(25):
+      theta = -max_angle + 2.0 * max_angle * i / 24.0
+      major = (i - 12) % 4 == 0
+      r0 = radius + 7.0
+      r1 = r0 + (10.0 if major else 5.0)
+      x0 = cx + r0 * math.sin(theta)
+      y0 = center_y - r0 * math.cos(theta)
+      x1 = cx + r1 * math.sin(theta)
+      y1 = center_y - r1 * math.cos(theta)
+      rl.draw_line_ex(rl.Vector2(x0, y0), rl.Vector2(x1, y1), 1.6,
+                      rl.Color(124, 207, 232, int(120 * track_alpha)))
+
+    # Centre-out glow. Colour is sampled by absolute angle so a growing value
+    # always blends cyan near the top/centre into electric blue at the ends.
+    if abs(torque) > 0.004 and alpha > 0.01:
+      end_angle = torque * max_angle
+      n_fill = max(2, int(abs(torque) * 32.0))
+      c0 = (211, 252, 255)
+      c1 = (66, 126, 255)
+      for i in range(n_fill):
+        a0 = end_angle * i / n_fill
+        a1 = end_angle * (i + 1) / n_fill
+        t = abs((a0 + a1) * 0.5) / max_angle
+        cr = int(c0[0] + (c1[0] - c0[0]) * t)
+        cg = int(c0[1] + (c1[1] - c0[1]) * t)
+        cb = int(c0[2] + (c1[2] - c0[2]) * t)
+        seg(at(a0), at(a1), 15.0, rl.Color(cr, cg, cb, int(36 * alpha)))
+        seg(at(a0), at(a1), 8.0, rl.Color(cr, cg, cb, int(105 * alpha)))
+        seg(at(a0), at(a1), 3.6, rl.Color(min(255, cr + 24), min(255, cg + 24), min(255, cb + 18),
+                                         int(255 * alpha)))
+
+    # Travelling diamond cursor with a small neon halo. At neutral it sits at
+    # the top/centre; the dim state still leaves the instrument readable.
+    ux, uy = at(torque * max_angle)
+    rl.draw_circle(int(round(ux)), int(round(uy)), 15, rl.Color(60, 205, 255, int(46 * track_alpha)))
+    rl.draw_circle(int(round(ux)), int(round(uy)), 8, rl.Color(139, 234, 255, int(150 * track_alpha)))
+    r = 5.5
+    white = rl.Color(238, 252, 255, int(255 * track_alpha))
+    rl.draw_triangle(rl.Vector2(ux, uy - r), rl.Vector2(ux + r, uy), rl.Vector2(ux, uy + r), white)
+    rl.draw_triangle(rl.Vector2(ux, uy - r), rl.Vector2(ux, uy + r), rl.Vector2(ux - r, uy), white)
+
   def _render(self, rect: rl.Rectangle) -> None:
+    if self._compact:
+      if not self._demo:
+        self._torque_line_alpha_filter.update(ui_state.status not in (UIStatus.DISENGAGED, UIStatus.LONG_ONLY))
+      else:
+        self._torque_line_alpha_filter.update(1.0)
+      self._render_compact(rect)
+      return
+
     # adjust y pos with torque
     torque_line_offset = np.interp(abs(self._torque_filter.x), [0.5, 1], [22 * self._scale, 26 * self._scale])
     torque_line_height = np.interp(abs(self._torque_filter.x), [0.5, 1], [14 * self._scale, 56 * self._scale])
