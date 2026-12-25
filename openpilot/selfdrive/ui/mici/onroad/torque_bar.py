@@ -8,7 +8,8 @@ import pyray as rl
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY
 from openpilot.selfdrive.ui.mici.onroad import blend_colors
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.application import gui_app, FontWeight
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.shader_polygon import draw_polygon, Gradient
 from openpilot.system.ui.widgets import Widget
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -154,6 +155,7 @@ class TorqueBar(Widget):
     self._scale = scale
     self._always = always
     self._compact = compact
+    self._compact_font = gui_app.font(FontWeight.SEMI_BOLD) if compact else None
     self._torque_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._torque_line_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
 
@@ -196,18 +198,18 @@ class TorqueBar(Widget):
     The original filtered torque value and its fade state are used unchanged.
     Only the drawing changes: fine cyan ticks on a shallow arc, a centre-out
     cyan-to-blue glowing fill and a diamond cursor that moves along the arc.
-    The dial's visual height is about 55 px including the tick marks, far less
+    The dial's visual height is about 65 px including the tick marks, far less
     than the old torque arc that grew to 168 px at high torque.
     """
     torque = float(np.clip(self._torque_filter.x, -1.0, 1.0))
     alpha = float(np.clip(self._torque_line_alpha_filter.x, 0.0, 1.0))
-    track_alpha = max(alpha, 0.32)
+    track_alpha = max(alpha, 0.46)
     cx = rect.x + rect.width / 2 + 8
-    radius = min(760.0, rect.width * 0.36)
+    radius = min(600.0, rect.width * 0.28)
     base_h = min(float(rect.height), 1020.0)
-    peak_y = rect.y + base_h - 68.0
+    peak_y = rect.y + base_h - 76.0
     center_y = peak_y + radius
-    max_angle = math.radians(22.0)
+    max_angle = math.radians(27.0)
 
     def at(angle):
       return (cx + radius * math.sin(angle),
@@ -217,35 +219,37 @@ class TorqueBar(Widget):
       rl.draw_line_ex(rl.Vector2(p0[0], p0[1]), rl.Vector2(p1[0], p1[1]), thick, color)
 
     # Shallow arc track with a faint halo.
-    n_track = 40
+    n_track = 48
     for i in range(n_track):
       a0 = -max_angle + 2.0 * max_angle * i / n_track
       a1 = -max_angle + 2.0 * max_angle * (i + 1) / n_track
       mid_u = abs((a0 + a1) * 0.5) / max_angle
-      rgb = (int(128 - 65 * mid_u), int(222 - 67 * mid_u), int(238 - 28 * mid_u))
-      seg(at(a0), at(a1), 13.0, rl.Color(rgb[0], rgb[1], rgb[2], int(16 * track_alpha)))
-      seg(at(a0), at(a1), 1.8, rl.Color(rgb[0], rgb[1], rgb[2], int(125 * track_alpha)))
+      rgb = (int(148 - 38 * mid_u), int(235 - 36 * mid_u), int(255 - 8 * mid_u))
+      seg(at(a0), at(a1), 16.0, rl.Color(rgb[0], rgb[1], rgb[2], int(30 * track_alpha)))
+      seg(at(a0), at(a1), 2.4, rl.Color(rgb[0], rgb[1], rgb[2], int(180 * track_alpha)))
 
-    # Fine instrument ticks, longer at the centre and every fourth mark.
-    for i in range(25):
-      theta = -max_angle + 2.0 * max_angle * i / 24.0
-      major = (i - 12) % 4 == 0
-      r0 = radius + 7.0
-      r1 = r0 + (10.0 if major else 5.0)
+    # Lit instrument ticks; the longer ones end in a small glowing dot.
+    for i in range(33):
+      theta = -max_angle + 2.0 * max_angle * i / 32.0
+      major = (i - 16) % 4 == 0
+      r0 = radius + 8.0
+      r1 = r0 + (12.0 if major else 6.0)
       x0 = cx + r0 * math.sin(theta)
       y0 = center_y - r0 * math.cos(theta)
       x1 = cx + r1 * math.sin(theta)
       y1 = center_y - r1 * math.cos(theta)
-      rl.draw_line_ex(rl.Vector2(x0, y0), rl.Vector2(x1, y1), 1.6,
-                      rl.Color(124, 207, 232, int(120 * track_alpha)))
+      tick_col = rl.Color(135, 235, 255, int(205 * track_alpha))
+      rl.draw_line_ex(rl.Vector2(x0, y0), rl.Vector2(x1, y1), 2.0, tick_col)
+      if major:
+        rl.draw_circle(int(round(x1)), int(round(y1)), 2, tick_col)
 
     # Centre-out glow. Colour is sampled by absolute angle so a growing value
     # always blends cyan near the top/centre into electric blue at the ends.
     if abs(torque) > 0.004 and alpha > 0.01:
       end_angle = torque * max_angle
-      n_fill = max(2, int(abs(torque) * 32.0))
-      c0 = (211, 252, 255)
-      c1 = (66, 126, 255)
+      n_fill = max(3, int(abs(torque) * 44.0))
+      c0 = (220, 254, 255)
+      c1 = (86, 103, 255)
       for i in range(n_fill):
         a0 = end_angle * i / n_fill
         a1 = end_angle * (i + 1) / n_fill
@@ -253,9 +257,9 @@ class TorqueBar(Widget):
         cr = int(c0[0] + (c1[0] - c0[0]) * t)
         cg = int(c0[1] + (c1[1] - c0[1]) * t)
         cb = int(c0[2] + (c1[2] - c0[2]) * t)
-        seg(at(a0), at(a1), 15.0, rl.Color(cr, cg, cb, int(36 * alpha)))
-        seg(at(a0), at(a1), 8.0, rl.Color(cr, cg, cb, int(105 * alpha)))
-        seg(at(a0), at(a1), 3.6, rl.Color(min(255, cr + 24), min(255, cg + 24), min(255, cb + 18),
+        seg(at(a0), at(a1), 17.0, rl.Color(cr, cg, cb, int(42 * alpha)))
+        seg(at(a0), at(a1), 9.0, rl.Color(cr, cg, cb, int(120 * alpha)))
+        seg(at(a0), at(a1), 4.0, rl.Color(min(255, cr + 20), min(255, cg + 20), min(255, cb + 12),
                                          int(255 * alpha)))
 
     # Travelling diamond cursor with a small neon halo. At neutral it sits at
@@ -267,6 +271,15 @@ class TorqueBar(Widget):
     white = rl.Color(238, 252, 255, int(255 * track_alpha))
     rl.draw_triangle(rl.Vector2(ux, uy - r), rl.Vector2(ux + r, uy), rl.Vector2(ux, uy + r), white)
     rl.draw_triangle(rl.Vector2(ux, uy - r), rl.Vector2(ux, uy + r), rl.Vector2(ux - r, uy), white)
+
+    # Live numeric readout inside the arc, HUD-style.
+    pct = int(round(abs(torque) * 100.0))
+    direction = "右" if torque > 0.03 else ("左" if torque < -0.03 else "")
+    readout = f"扭矩 {direction} {pct}%" if direction else f"扭矩 {pct}%"
+    tw = measure_text_cached(self._compact_font, readout, 26).x
+    rl.draw_text_ex(self._compact_font, readout,
+                    rl.Vector2(cx - tw / 2, peak_y + 25),
+                    26, 0, rl.Color(166, 239, 255, int(245 * track_alpha)))
 
   def _render(self, rect: rl.Rectangle) -> None:
     if self._compact:
