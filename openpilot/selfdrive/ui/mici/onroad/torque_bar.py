@@ -156,7 +156,6 @@ class TorqueBar(Widget):
     self._always = always
     self._compact = compact
     self._compact_font = gui_app.font(FontWeight.SEMI_BOLD) if compact else None
-    self._compact_number_font = gui_app.font(FontWeight.BOLD) if compact else None
     self._torque_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._torque_line_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
 
@@ -197,21 +196,20 @@ class TorqueBar(Widget):
     """Low-profile neon semicircle torque dial for the integrated dock.
 
     The original filtered torque value and its fade state are used unchanged.
-    Only the drawing changes: a 64-segment cyan-to-violet neon energy arc,
-    a 49-mark lit scale, a bright centre-out fill with layered glow, a pulsing
-    diamond cursor and a large HUD numeric readout. The visual height including
-    ticks and glow is about 100 px, far less than the old 168 px thick arc.
+    Only the drawing changes: fine cyan ticks on a shallow arc, a centre-out
+    cyan-to-blue glowing fill and a diamond cursor that moves along the arc.
+    The dial's visual height is about 65 px including the tick marks, far less
+    than the old torque arc that grew to 168 px at high torque.
     """
     torque = float(np.clip(self._torque_filter.x, -1.0, 1.0))
     alpha = float(np.clip(self._torque_line_alpha_filter.x, 0.0, 1.0))
-    track_alpha = max(alpha, 0.55)
+    track_alpha = max(alpha, 0.46)
     cx = rect.x + rect.width / 2 + 8
     radius = min(600.0, rect.width * 0.28)
     base_h = min(float(rect.height), 1020.0)
-    peak_y = rect.y + base_h - 85.0
+    peak_y = rect.y + base_h - 76.0
     center_y = peak_y + radius
-    max_angle = math.radians(28.0)
-    pulse = 0.5 + 0.5 * math.sin(time.monotonic() * 2.8)
+    max_angle = math.radians(27.0)
 
     def at(angle):
       return (cx + radius * math.sin(angle),
@@ -220,47 +218,38 @@ class TorqueBar(Widget):
     def seg(p0, p1, thick, color):
       rl.draw_line_ex(rl.Vector2(p0[0], p0[1]), rl.Vector2(p1[0], p1[1]), thick, color)
 
-    # 64-segment neon energy arc: cyan at the top/centre, violet at the ends.
-    # The broad halo breathes slowly so the instrument feels alive.
-    n_track = 64
-    track_center = (78, 230, 255)
-    track_edge = (141, 104, 255)
+    # Shallow arc track with a faint halo.
+    n_track = 48
     for i in range(n_track):
       a0 = -max_angle + 2.0 * max_angle * i / n_track
       a1 = -max_angle + 2.0 * max_angle * (i + 1) / n_track
       mid_u = abs((a0 + a1) * 0.5) / max_angle
-      tr = int(track_center[0] + (track_edge[0] - track_center[0]) * mid_u)
-      tg = int(track_center[1] + (track_edge[1] - track_center[1]) * mid_u)
-      tb = int(track_center[2] + (track_edge[2] - track_center[2]) * mid_u)
-      seg(at(a0), at(a1), 18.0, rl.Color(tr, tg, tb, int((18 + 18 * pulse) * track_alpha)))
-      seg(at(a0), at(a1), 7.0, rl.Color(tr, tg, tb, int(105 * track_alpha)))
-      seg(at(a0), at(a1), 2.6, rl.Color(min(255, tr + 25), min(255, tg + 25), min(255, tb + 20),
-                                       int(235 * track_alpha)))
+      rgb = (int(148 - 38 * mid_u), int(235 - 36 * mid_u), int(255 - 8 * mid_u))
+      seg(at(a0), at(a1), 16.0, rl.Color(rgb[0], rgb[1], rgb[2], int(30 * track_alpha)))
+      seg(at(a0), at(a1), 2.4, rl.Color(rgb[0], rgb[1], rgb[2], int(180 * track_alpha)))
 
-    # 49 lit instrument ticks (centre is index 24). Long marks end in a dot.
-    for i in range(49):
-      theta = -max_angle + 2.0 * max_angle * i / 48.0
-      major = (i - 24) % 4 == 0
+    # Lit instrument ticks; the longer ones end in a small glowing dot.
+    for i in range(33):
+      theta = -max_angle + 2.0 * max_angle * i / 32.0
+      major = (i - 16) % 4 == 0
       r0 = radius + 8.0
-      r1 = r0 + (14.0 if major else 6.0)
+      r1 = r0 + (12.0 if major else 6.0)
       x0 = cx + r0 * math.sin(theta)
       y0 = center_y - r0 * math.cos(theta)
       x1 = cx + r1 * math.sin(theta)
       y1 = center_y - r1 * math.cos(theta)
-      tu = abs(theta) / max_angle
-      tick_col = rl.Color(int(144 + 38 * tu), int(240 - 37 * tu), 255, int(225 * track_alpha))
-      rl.draw_line_ex(rl.Vector2(x0, y0), rl.Vector2(x1, y1), 2.2, tick_col)
+      tick_col = rl.Color(135, 235, 255, int(205 * track_alpha))
+      rl.draw_line_ex(rl.Vector2(x0, y0), rl.Vector2(x1, y1), 2.0, tick_col)
       if major:
         rl.draw_circle(int(round(x1)), int(round(y1)), 2, tick_col)
-        rl.draw_circle(int(round(x1)), int(round(y1)), 5, rl.Color(127, 230, 255, int(38 * track_alpha)))
 
     # Centre-out glow. Colour is sampled by absolute angle so a growing value
     # always blends cyan near the top/centre into electric blue at the ends.
     if abs(torque) > 0.004 and alpha > 0.01:
       end_angle = torque * max_angle
-      n_fill = max(3, int(abs(torque) * 48.0))
-      c0 = (223, 254, 255)
-      c1 = (126, 125, 255)
+      n_fill = max(3, int(abs(torque) * 44.0))
+      c0 = (220, 254, 255)
+      c1 = (86, 103, 255)
       for i in range(n_fill):
         a0 = end_angle * i / n_fill
         a1 = end_angle * (i + 1) / n_fill
@@ -268,18 +257,17 @@ class TorqueBar(Widget):
         cr = int(c0[0] + (c1[0] - c0[0]) * t)
         cg = int(c0[1] + (c1[1] - c0[1]) * t)
         cb = int(c0[2] + (c1[2] - c0[2]) * t)
-        seg(at(a0), at(a1), 20.0, rl.Color(cr, cg, cb, int((36 + 14 * pulse) * alpha)))
-        seg(at(a0), at(a1), 10.0, rl.Color(cr, cg, cb, int(145 * alpha)))
-        seg(at(a0), at(a1), 4.3, rl.Color(min(255, cr + 22), min(255, cg + 18), min(255, cb + 8),
+        seg(at(a0), at(a1), 17.0, rl.Color(cr, cg, cb, int(42 * alpha)))
+        seg(at(a0), at(a1), 9.0, rl.Color(cr, cg, cb, int(120 * alpha)))
+        seg(at(a0), at(a1), 4.0, rl.Color(min(255, cr + 20), min(255, cg + 20), min(255, cb + 12),
                                          int(255 * alpha)))
 
     # Travelling diamond cursor with a small neon halo. At neutral it sits at
     # the top/centre; the dim state still leaves the instrument readable.
     ux, uy = at(torque * max_angle)
-    rl.draw_circle(int(round(ux)), int(round(uy)), 18 + int(3 * pulse),
-                   rl.Color(67, 202, 255, int((38 + 22 * pulse) * track_alpha)))
-    rl.draw_circle(int(round(ux)), int(round(uy)), 10, rl.Color(126, 228, 255, int(175 * track_alpha)))
-    r = 6.2
+    rl.draw_circle(int(round(ux)), int(round(uy)), 15, rl.Color(60, 205, 255, int(46 * track_alpha)))
+    rl.draw_circle(int(round(ux)), int(round(uy)), 8, rl.Color(139, 234, 255, int(150 * track_alpha)))
+    r = 5.5
     white = rl.Color(238, 252, 255, int(255 * track_alpha))
     rl.draw_triangle(rl.Vector2(ux, uy - r), rl.Vector2(ux + r, uy), rl.Vector2(ux, uy + r), white)
     rl.draw_triangle(rl.Vector2(ux, uy - r), rl.Vector2(ux, uy + r), rl.Vector2(ux - r, uy), white)
@@ -287,20 +275,11 @@ class TorqueBar(Widget):
     # Live numeric readout inside the arc, HUD-style.
     pct = int(round(abs(torque) * 100.0))
     direction = "右" if torque > 0.03 else ("左" if torque < -0.03 else "")
-    value = f"{pct}%"
-    v_size = 44
-    d_size = 24
-    vw = measure_text_cached(self._compact_number_font, value, v_size).x
-    dw = measure_text_cached(self._compact_font, direction, d_size).x if direction else 0.0
-    gap = 9.0 if direction else 0.0
-    x0 = cx - (dw + gap + vw) / 2
-    vy = peak_y + 25
-    if direction:
-      rl.draw_text_ex(self._compact_font, direction,
-                      rl.Vector2(x0, vy + (v_size - d_size) * 0.42),
-                      d_size, 0, rl.Color(127, 229, 255, int(245 * track_alpha)))
-    rl.draw_text_ex(self._compact_number_font, value, rl.Vector2(x0 + dw + gap, vy),
-                    v_size, 0, rl.Color(222, 251, 255, int(255 * track_alpha)))
+    readout = f"扭矩 {direction} {pct}%" if direction else f"扭矩 {pct}%"
+    tw = measure_text_cached(self._compact_font, readout, 26).x
+    rl.draw_text_ex(self._compact_font, readout,
+                    rl.Vector2(cx - tw / 2, peak_y + 25),
+                    26, 0, rl.Color(166, 239, 255, int(245 * track_alpha)))
 
   def _render(self, rect: rl.Rectangle) -> None:
     if self._compact:

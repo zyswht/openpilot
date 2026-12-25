@@ -270,16 +270,16 @@ class AmapGuidanceRenderer(Widget):
     """Shared geometry for the bottom dock and its lane-strip contents.
 
     The integrated dock is bottom-anchored. Its upper half holds the lane strip
-    and its lower half leaves a low band for the compact glowing torque
+    and its lower half leaves a low band for the compact (~65 px tall) torque
     gauge, so the whole bottom HUD is compact instead of reserving space for
     the old tall torque arc.
     """
     w = max(820, min(1140, int(rect.width) - 1000))
     h = 158
     x = rect.x + (rect.width - w) / 2
-    dock_top = rect.y + int(rect.height * 0.67)
+    dock_top = rect.y + int(rect.height * 0.68)
     y = dock_top + 22
-    dock_bottom = rect.y + int(rect.height * 0.94)
+    dock_bottom = rect.y + int(rect.height * 0.942)
     dock_w = min(int(rect.width) - 40, w + 120)
     dock_x = rect.x + (rect.width - dock_w) / 2
     return x, y, w, h, dock_x, dock_top, dock_w, dock_bottom
