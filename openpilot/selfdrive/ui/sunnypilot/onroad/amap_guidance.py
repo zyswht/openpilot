@@ -16,7 +16,7 @@ import time
 
 import pyray as rl
 
-from openpilot.system.ui.lib.application import FontWeight, gui_app
+from openpilot.system.ui.lib.application import FONT_DIR, FONT_SCALE, FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 
@@ -26,13 +26,15 @@ LANE_ICON_DIR = "/data/openpilot/srnav_bridge/lane_icons"
 
 AMAP_DARK = rl.Color(14, 21, 31, 238)
 AMAP_BORDER = rl.Color(77, 112, 138, 165)
-AMAP_DOCK = rl.Color(10, 17, 26, 200)
-AMAP_DOCK_BORDER = rl.Color(69, 146, 170, 135)
+AMAP_DOCK = rl.Color(8, 16, 27, 72)
+AMAP_DOCK_BORDER = rl.Color(138, 197, 225, 64)
+AMAP_TEXT_BACK = rl.Color(4, 11, 20, 82)
 AMAP_WHITE = rl.Color(244, 250, 255, 255)
-AMAP_MUTED = rl.Color(166, 187, 204, 255)
-AMAP_ACCENT = rl.Color(103, 215, 255, 255)
+AMAP_MUTED = rl.Color(190, 210, 225, 255)
+AMAP_ACCENT = rl.Color(125, 225, 255, 255)
 AMAP_RECOMMENDED_BG = rl.Color(24, 104, 249, 246)
 AMAP_RECOMMENDED_EDGE = rl.Color(105, 199, 255, 160)
+AMAP_SHADOW = rl.Color(0, 0, 0, 235)
 
 _state_cache = {"last_check": 0.0, "last_stat": None, "data": None}
 
@@ -116,9 +118,66 @@ def _duration(seconds):
   return f"{mins // 1440}天"
 
 
-def _truncate(font, text, size, max_width):
+class _DynamicFontSet:
+  """OpFont primary + Unifont fallback for glyphs absent from OpFont.
+
+  OpFont's OTF covers 6316 CJK codepoints but misses many rare road-name
+  characters (e.g. 坳, 埗, 嶂, 滘, 碣).  Both fonts are loaded as small
+  codepoint subsets; only runs containing a missing glyph use Unifont.
+  """
+
+  def __init__(self, primary, fallback=None):
+    self.primary = primary
+    self.fallback = fallback
+    try:
+      self._primary_cps = {int(primary.glyphs[i].value) for i in range(primary.glyphCount)}
+    except Exception:
+      self._primary_cps = set()
+
+  def runs(self, text):
+    if self.fallback is None:
+      return [(text, self.primary)]
+    out = []
+    start = 0
+    first_use_fallback = None
+    for i, ch in enumerate(text):
+      use_fallback = ord(ch) not in self._primary_cps
+      if first_use_fallback is None:
+        first_use_fallback = use_fallback
+      elif use_fallback != first_use_fallback:
+        out.append((text[start:i], self.fallback if first_use_fallback else self.primary))
+        start = i
+        first_use_fallback = use_fallback
+    if text:
+      out.append((text[start:], self.fallback if first_use_fallback else self.primary))
+    return out
+
+  def width(self, text, size):
+    return sum(rl.measure_text_ex(font, run, size * FONT_SCALE, 0).x
+               for run, font in self.runs(text))
+
+  def unload(self):
+    for font in (self.primary, self.fallback):
+      if font is not None:
+        try:
+          rl.unload_font(font)
+        except Exception:
+          pass
+
+
+def _text_width(font, text, size, direct=False):
+  if direct:
+    # Dynamic fonts are not in gui_app._fonts, so don't send them through
+    # font_fallback()/measure_text_cached() after a language switch.
+    if isinstance(font, _DynamicFontSet):
+      return font.width(text, size)
+    return rl.measure_text_ex(font, text, size * FONT_SCALE, 0).x
+  return measure_text_cached(font, text, size).x
+
+
+def _truncate(font, text, size, max_width, direct=False):
   try:
-    width = measure_text_cached(font, text, size).x
+    width = _text_width(font, text, size, direct)
   except Exception:
     return text
   if width <= max_width:
@@ -126,16 +185,65 @@ def _truncate(font, text, size, max_width):
   cut = text
   while len(cut) > 1:
     cut = cut[:-1]
-    if measure_text_cached(font, cut + "…", size).x <= max_width:
+    if _text_width(font, cut + "…", size, direct) <= max_width:
       break
   return cut + "…"
 
 
-def _fit_font(font, text, start, minimum, max_width):
+def _fit_font(font, text, start, minimum, max_width, direct=False):
   size = start
-  while size > minimum and measure_text_cached(font, text, size).x > max_width:
+  while size > minimum and _text_width(font, text, size, direct) > max_width:
     size -= 1
   return size
+
+
+def _draw_text_shadow(font, text, position, size, color):
+  """Keep thin text readable over the translucent camera background."""
+  for dx, dy in ((-1.6, 0.0), (1.6, 0.0), (0.0, -1.6), (0.0, 1.6)):
+    rl.draw_text_ex(font, text, rl.Vector2(position.x + dx, position.y + dy),
+                    size, 0, AMAP_SHADOW)
+  rl.draw_text_ex(font, text, position, size, 0, color)
+
+
+def _draw_dynamic_text_shadow(font, text, position, size, color):
+  """Same shadow for the custom OTF font, bypassing font_fallback()."""
+  draw = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
+  scaled = size * FONT_SCALE
+  if isinstance(font, _DynamicFontSet):
+    x = position.x
+    for run, run_font in font.runs(text):
+      for dx, dy in ((-1.6, 0.0), (1.6, 0.0), (0.0, -1.6), (0.0, 1.6)):
+        draw(run_font, run, rl.Vector2(x + dx, position.y + dy),
+             scaled, 0, AMAP_SHADOW)
+      draw(run_font, run, rl.Vector2(x, position.y), scaled, 0, color)
+      x += rl.measure_text_ex(run_font, run, scaled, 0).x
+    return
+  for dx, dy in ((-1.6, 0.0), (1.6, 0.0), (0.0, -1.6), (0.0, 1.6)):
+    draw(font, text, rl.Vector2(position.x + dx, position.y + dy),
+         scaled, 0, AMAP_SHADOW)
+  draw(font, text, position, scaled, 0, color)
+
+
+def _short_destination(destination):
+  """Drop long province/city prefixes so the meaningful street stays visible."""
+  if len(destination) > 12:
+    for sep in ("市", "自治州", "地区", "盟"):
+      idx = destination.rfind(sep)
+      if idx >= 0 and idx + len(sep) < len(destination):
+        return destination[idx + len(sep):]
+  return destination
+
+
+def _truncate_destination(font, destination, size, max_width, direct=False):
+  """Keep the tail (street + number) when a destination still doesn't fit."""
+  prefix = "终点 "
+  full = prefix + destination
+  if _text_width(font, full, size, direct) <= max_width:
+    return full
+  tail = destination
+  while len(tail) > 1 and _text_width(font, prefix + "…" + tail, size, direct) > max_width:
+    tail = tail[1:]
+  return prefix + "…" + tail
 
 
 def _arrow_line(x1, y1, x2, y2, thick, color):
@@ -151,9 +259,12 @@ def _arrow_head(tip_x, tip_y, dx, dy, length, width, color):
   bx = tip_x - dx * length
   by = tip_y - dy * length
   nx, ny = -dy, dx
+  # raylib's DrawTriangle needs counter-clockwise vertices.  The original
+  # tip/base1/base2 order is clockwise on screen, so every arrow head was
+  # backface-culled and only the stem was visible.  Swap the two base corners.
   rl.draw_triangle(rl.Vector2(tip_x, tip_y),
-                   rl.Vector2(bx + nx * width * 0.5, by + ny * width * 0.5),
-                   rl.Vector2(bx - nx * width * 0.5, by - ny * width * 0.5), color)
+                   rl.Vector2(bx - nx * width * 0.5, by - ny * width * 0.5),
+                   rl.Vector2(bx + nx * width * 0.5, by + ny * width * 0.5), color)
 
 
 def _draw_maneuver_arrow(icon, cx, cy, size, color):
@@ -261,9 +372,81 @@ class AmapGuidanceRenderer(Widget):
     self._font = gui_app.font(FontWeight.SEMI_BOLD)
     self._data = None
     self._lane_textures = {}
+    self._dynamic_font = None
+    self._dynamic_cps = None
 
   def update(self):
     self._data = _fresh_amap_state()
+
+  def _dynamic_font_for(self, text):
+    """Load the missing dynamic Chinese glyphs from OpFont + Unifont OTFs.
+
+    The regular zh-CHS BMFont only contains glyphs found in translations and
+    source literals.  Road names come from Amap at runtime and contain many
+    other common characters.  OpFont OTF covers most of them, while rare road
+    characters missing from OpFont are supplied by the broader Unifont OTF.
+    """
+    cps = tuple(sorted({ord(c) for c in text if ord(c) >= 32}))
+    if self._dynamic_cps == cps:
+      return self._dynamic_font or self._font
+    old = self._dynamic_font
+    primary = None
+    cp_buf = None
+    cp_ptr = None
+    if cps:
+      # pyray's wrapper address-of's a bare int[] again (int(*)[]);
+      # pass a real int* exactly like the official fonts/process.py does.
+      # Keep cp_buf alive until load_font_ex returns; a bare cast would leave
+      # the pointer dangling if Python frees the temporary array first.
+      cp_buf = rl.ffi.new("int[]", list(cps))
+      cp_ptr = rl.ffi.cast("int *", cp_buf)
+    for name in ("OpFont-Regular.otf", "OpFont-SemiBold.otf"):
+      try:
+        candidate = rl.load_font_ex(str(FONT_DIR / name), 48, cp_ptr, len(cps))
+      except Exception:
+        candidate = None
+      if candidate is not None and getattr(candidate, "glyphCount", 0) > 0 \
+          and getattr(getattr(candidate, "texture", None), "id", 0) > 0:
+        primary = candidate
+        break
+    self._dynamic_cps = cps
+    if primary is None:
+      self._dynamic_font = None
+      if old is not None:
+        try:
+          old.unload()
+        except Exception:
+          pass
+      return self._font
+    fallback = None
+    try:
+      loaded_cps = {int(primary.glyphs[i].value) for i in range(primary.glyphCount)}
+    except Exception:
+      loaded_cps = set(cps)
+    if loaded_cps != set(cps):
+      try:
+        unifont = rl.load_font_ex(str(FONT_DIR / "unifont.otf"), 48, cp_ptr, len(cps))
+        if getattr(unifont, "glyphCount", 0) > 0 \
+            and getattr(getattr(unifont, "texture", None), "id", 0) > 0:
+          fallback = unifont
+      except Exception:
+        fallback = None
+    for loaded_font in (primary, fallback):
+      if loaded_font is None:
+        continue
+      try:
+        rl.gen_texture_mipmaps(loaded_font.texture)
+        rl.set_texture_filter(loaded_font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
+      except Exception:
+        pass
+    dynamic_font = _DynamicFontSet(primary, fallback)
+    self._dynamic_font = dynamic_font
+    if old is not None:
+      try:
+        old.unload()
+      except Exception:
+        pass
+    return dynamic_font
 
   @staticmethod
   def _geometry(rect):
@@ -274,7 +457,7 @@ class AmapGuidanceRenderer(Widget):
     gauge, so the whole bottom HUD is compact instead of reserving space for
     the old tall torque arc.
     """
-    w = max(820, min(1140, int(rect.width) - 1000))
+    w = max(860, min(1240, int(rect.width) - 800))
     h = 158
     x = rect.x + (rect.width - w) / 2
     dock_top = rect.y + int(rect.height * 0.59)
@@ -299,7 +482,11 @@ class AmapGuidanceRenderer(Widget):
       dock_bottom = y + h + 16
     dock = rl.Rectangle(dock_x, dock_top, dock_w, dock_bottom - dock_top)
     rl.draw_rectangle_rounded(dock, 0.115, 18, AMAP_DOCK)
-    rl.draw_rectangle_rounded_lines_ex(dock, 0.115, 18, 2, AMAP_DOCK_BORDER)
+    # Keep the outer dock airy; only the thin text/lane strip gets extra
+    # local contrast so white text stays legible on a bright daytime camera.
+    text_band = rl.Rectangle(x - 12, y - 6, w + 24, h + 14)
+    rl.draw_rectangle_rounded(text_band, 0.085, 14, AMAP_TEXT_BACK)
+    rl.draw_rectangle_rounded_lines_ex(dock, 0.115, 18, 1.5, AMAP_DOCK_BORDER)
 
   def _lane_texture(self, code):
     if code in self._lane_textures:
@@ -319,9 +506,9 @@ class AmapGuidanceRenderer(Widget):
       message = "暂无路口车道数据"
       size = 23
       tw = measure_text_cached(self._font, message, size).x
-      rl.draw_text_ex(self._font, message,
-                      rl.Vector2(x + (width - tw) / 2, y + (height - size) / 2),
-                      size, 0, AMAP_MUTED)
+      _draw_text_shadow(self._font, message,
+                        rl.Vector2(x + (width - tw) / 2, y + (height - size) / 2),
+                        size, AMAP_MUTED)
       return
 
     lanes = lanes[:8]
@@ -365,8 +552,8 @@ class AmapGuidanceRenderer(Widget):
     # The bottom dock (render_dock, painted before TorqueBar) supplies the
     # unified background; this pass paints only the lane-strip contents on it.
     x, y, w, h, _dock_x, _dock_top, _dock_w, _dock_bottom = self._geometry(rect)
-    left_w = int(w * 0.36)
-    right_w = int(w * 0.23)
+    left_w = int(w * 0.40)
+    right_w = int(w * 0.22)
 
     # A quiet separator between the navigation half and the compact torque
     # gauge in the lower part of the dock. If high德 gives a usable total and
@@ -394,43 +581,52 @@ class AmapGuidanceRenderer(Widget):
       icon = 0
     arrow_cx = x + max(60, int(w * 0.057))
     arrow_cy = y + h / 2 + 2
-    _draw_maneuver_arrow(icon, arrow_cx, arrow_cy, 92, AMAP_WHITE)
+    if icon:
+      _draw_maneuver_arrow(icon, arrow_cx + 1.6, arrow_cy + 1.6, 92, AMAP_SHADOW)
+      _draw_maneuver_arrow(icon, arrow_cx, arrow_cy, 92, AMAP_WHITE)
 
     tx = x + int(w * 0.112)
     max_left_text_w = left_w - (tx - x) - 10
-    rl.draw_text_ex(self._font, "高德领航", rl.Vector2(tx, y + 9), 19, 0, AMAP_ACCENT)
+    _draw_text_shadow(self._font, "高德领航", rl.Vector2(tx, y + 9), 19, AMAP_ACCENT)
 
     instruction = _text(data.get("instruction"), "直行")
     distance = _km(data.get("distance_m"))
-    i_size = _fit_font(self._font, instruction, 50, 36, max_left_text_w)
-    d_size = _fit_font(self._font, distance, 43, 30, max_left_text_w - i_size * len(instruction) * 0.7) if distance else 0
-    iw = measure_text_cached(self._font, instruction, i_size).x
-    dw = measure_text_cached(self._font, distance, d_size).x if distance else 0
+    road = _text(data.get("road")) or _text(data.get("current_road"))
+    destination = _text(data.get("destination"))
+
+    # The regular zh-CHS BMFont is generated from translation/source literals
+    # only (992 glyphs).  Dynamic Amap road names contain characters outside
+    # that atlas, so draw all variable left-zone text with a small OpFont OTF
+    # subset covering exactly the characters needed by this snapshot.
+    font = self._dynamic_font_for("进入 终点 " + instruction + distance + road + destination + "…")
+
+    i_size = _fit_font(font, instruction, 50, 36, max_left_text_w, True)
+    d_size = _fit_font(font, distance, 43, 30, max_left_text_w - i_size * len(instruction) * 0.7, True) if distance else 0
+    iw = _text_width(font, instruction, i_size, True)
+    dw = _text_width(font, distance, d_size, True) if distance else 0
     while i_size > 38 and iw + dw + (10 if distance else 0) > max_left_text_w:
       i_size -= 1
       d_size = max(30, d_size - 1)
-      iw = measure_text_cached(self._font, instruction, i_size).x
-      dw = measure_text_cached(self._font, distance, d_size).x if distance else 0
-    rl.draw_text_ex(self._font, instruction, rl.Vector2(tx, y + 29), i_size, 0, AMAP_WHITE)
+      iw = _text_width(font, instruction, i_size, True)
+      dw = _text_width(font, distance, d_size, True) if distance else 0
+    _draw_dynamic_text_shadow(font, instruction, rl.Vector2(tx, y + 29), i_size, AMAP_WHITE)
     if distance:
-      rl.draw_text_ex(self._font, distance,
-                      rl.Vector2(x + left_w - 14 - dw, y + 37 + (i_size - d_size) * 0.5),
-                      d_size, 0, AMAP_WHITE)
+      _draw_dynamic_text_shadow(font, distance,
+                                rl.Vector2(x + left_w - 14 - dw, y + 37 + (i_size - d_size) * 0.5),
+                                d_size, AMAP_WHITE)
 
-    road = _text(data.get("road")) or _text(data.get("current_road"))
     if road:
       prefix = "进入 "
-      p_size = 29
-      pw = measure_text_cached(self._font, prefix, p_size).x
-      rl.draw_text_ex(self._font, prefix, rl.Vector2(tx, y + 91), p_size, 0, AMAP_MUTED)
-      road_size = _fit_font(self._font, road, p_size, 21, max_left_text_w - pw)
-      road = _truncate(self._font, road, road_size, max_left_text_w - pw)
-      rl.draw_text_ex(self._font, road, rl.Vector2(tx + pw, y + 91), road_size, 0, AMAP_WHITE)
+      p_size = 31
+      pw = _text_width(font, prefix, p_size, True)
+      _draw_dynamic_text_shadow(font, prefix, rl.Vector2(tx, y + 91), p_size, AMAP_MUTED)
+      road_size = _fit_font(font, road, p_size, 21, max_left_text_w - pw, True)
+      road = _truncate(font, road, road_size, max_left_text_w - pw, True)
+      _draw_dynamic_text_shadow(font, road, rl.Vector2(tx + pw, y + 91), road_size, AMAP_WHITE)
 
-    destination = _text(data.get("destination"))
     if destination:
-      dest = _truncate(self._font, "终点 " + destination, 19, max_left_text_w)
-      rl.draw_text_ex(self._font, dest, rl.Vector2(tx, y + 128), 19, 0, AMAP_MUTED)
+      dest = _truncate_destination(font, _short_destination(destination), 21, max_left_text_w, True)
+      _draw_dynamic_text_shadow(font, dest, rl.Vector2(tx, y + 128), 21, rl.Color(226, 238, 247, 255))
 
     # Thin separators keep the three data zones (maneuver / lanes / trip)
     # readable without looking like three separate cards.
@@ -456,10 +652,10 @@ class AmapGuidanceRenderer(Widget):
     top_line = " · ".join(p for p in (remaining, travel) if p)
     if top_line:
       t_size = _fit_font(self._font, top_line, 28, 20, rt_max_w)
-      rl.draw_text_ex(self._font, top_line, rl.Vector2(rtx, y + 20), t_size, 0, AMAP_WHITE)
+      _draw_text_shadow(self._font, top_line, rl.Vector2(rtx, y + 20), t_size, AMAP_WHITE)
     if 0 <= remain_s < 48 * 3600:
       arrival = time.strftime("%H:%M", time.localtime(time.time() + remain_s)) + "到"
-      rl.draw_text_ex(self._font, arrival, rl.Vector2(rtx, y + 58), 25, 0, AMAP_MUTED)
+      _draw_text_shadow(self._font, arrival, rl.Vector2(rtx, y + 58), 25, AMAP_MUTED)
 
     try:
       limit = int(data.get("speed_limit_kph", -1))
