@@ -62,7 +62,7 @@ export function updateSpHud(st) {
 function updateSpeedLimit(sp) {
   const slaWrap = document.getElementById("hud-speed-limit-wrap");
   const rawLimit = sp.speed_limit_resolver ?? sp.speed_limit;
-  const limit = Number(rawLimit) > 0 ? Number(rawLimit) : null;
+  const limit = rawLimit != null ? Number(rawLimit) : null;
   setText("hud-speed-limit", limit != null ? String(Math.round(limit)) : "");
   if (!slaWrap) return;
 

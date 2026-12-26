@@ -6,7 +6,7 @@ import {
 import { startRoadStream, stopRoadStream, updateOnroadHud, bindExperimentalButton, bindDriverCameraDialog, prewarmWebrtc } from "./onroad.js";
 import { updateHomeScreen, showHomeLoading, refreshHomeScreen, bindHomeHeader } from "./home.js";
 import { updateSidebarMetrics, updateSidebarMode, updateSidebarRecording } from "./sidebar.js";
-import { bindDmArcClick } from "./hud_sp.js?v=2";
+import { bindDmArcClick } from "./hud_sp.js?v=3";
 import { initDevPanel } from "./dev.js";
 import { initModelCanvas, showModelOverlay, drawModelOverlay } from "./model_canvas.js";
 import { loadI18n, translatePanelTitle, syncStaticUiStrings } from "./i18n.js";
