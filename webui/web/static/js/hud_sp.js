@@ -13,7 +13,14 @@ export function updateSpHud(st) {
     return;
   }
 
-  const sp = st.sp_hud || {};
+  let sp = st.sp_hud || {};
+  const nav = st.amap_nav || {};
+  const navLimit = Number(nav.speed_limit_kph);
+  const navFresh = nav.nav_active === true && Number(nav.age_ms || 1e9) <= 3500;
+  const currentLimit = Number(sp.speed_limit_resolver ?? sp.speed_limit);
+  if (navFresh && navLimit > 0 && !(currentLimit > 0)) {
+    sp = { ...sp, speed_limit_resolver: navLimit };
+  }
   const alertSize = (st.alert?.size || "none").toLowerCase();
   const hideDm = alertSize && alertSize !== "none";
 
@@ -54,7 +61,8 @@ export function updateSpHud(st) {
 
 function updateSpeedLimit(sp) {
   const slaWrap = document.getElementById("hud-speed-limit-wrap");
-  const limit = sp.speed_limit_resolver ?? sp.speed_limit;
+  const rawLimit = sp.speed_limit_resolver ?? sp.speed_limit;
+  const limit = Number(rawLimit) > 0 ? Number(rawLimit) : null;
   setText("hud-speed-limit", limit != null ? String(Math.round(limit)) : "");
   if (!slaWrap) return;
 

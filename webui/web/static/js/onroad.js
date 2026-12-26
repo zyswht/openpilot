@@ -1,6 +1,6 @@
 import { apiGet, apiPut } from "./api.js";
 import { tr } from "./i18n.js";
-import { updateSpHud } from "./hud_sp.js";
+import { updateSpHud } from "./hud_sp.js?v=2";
 import { updateDevUi } from "./hud_dev.js";
 import { updateCircularAlert } from "./hud_circular.js";
 import { updateTorqueBar } from "./hud_torque.js";
