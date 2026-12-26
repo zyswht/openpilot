@@ -14,8 +14,8 @@ import {
   isRoadStreaming,
 } from "./webrtc_stream.js?v=45";
 
-const EXP_WHEEL_ICON = "/api/opui/assets/icons/chffr_wheel.png";
-const EXP_MODE_ICON = "/api/opui/assets/icons/experimental.png";
+const EXP_WHEEL_ICON = "/api/opui/assets/selfdrive/assets/images/button_home.png";
+const EXP_MODE_ICON = EXP_WHEEL_ICON;
 
 /** ~3s hold at ~20Hz state push (matches hud_renderer SP icbm_active_counter). */
 let icbmHoldTicks = 0;
