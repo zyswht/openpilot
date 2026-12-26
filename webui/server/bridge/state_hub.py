@@ -10,6 +10,7 @@ from typing import Any
 
 from webui.server.bridge.home_api import snapshot_home
 from webui.server.bridge.state_api import build_state_from_sm
+from webui.server.deps import openpilot_root
 
 _lock = threading.Lock()
 _state: dict[str, Any] | None = None
@@ -18,6 +19,40 @@ _state_seq = 0
 _home_seq = 0
 _running = False
 _thread: threading.Thread | None = None
+_nav_cache_key: tuple[int, int] | None = None
+_nav_cache: dict[str, Any] | None = None
+_nav_lock = threading.Lock()
+
+
+def _read_amap_nav() -> dict[str, Any] | None:
+  """Read the display-only SRNav -> bridge nav snapshot, if present.
+
+  The bridge atomically replaces srnav_bridge/amap_nav.json. Cache by
+  (mtime_ns, size) because get_state() is called several times per second.
+  age_ms is computed with the C3's own clock so the browser never has to
+  compare clocks with the Android head unit.
+  """
+  global _nav_cache_key, _nav_cache
+  try:
+    path = os.path.join(str(openpilot_root()), "srnav_bridge", "amap_nav.json")
+    st = os.stat(path)
+    key = (st.st_mtime_ns, st.st_size)
+    with _nav_lock:
+      obj = dict(_nav_cache) if key == _nav_cache_key and _nav_cache else None
+    if obj is None:
+      with open(path, encoding="utf-8") as f:
+        parsed = json.load(f)
+      if not isinstance(parsed, dict):
+        return None
+      with _nav_lock:
+        _nav_cache_key = key
+        _nav_cache = dict(parsed)
+      obj = dict(parsed)
+    received = int(obj.get("received_at_ms") or 0)
+    obj["age_ms"] = max(0, int(time.time() * 1000) - received) if received else 10**9
+    return obj
+  except Exception:
+    return None
 
 
 def start_state_hub() -> None:
@@ -41,8 +76,15 @@ def stop_state_hub() -> None:
 def get_state() -> dict[str, Any]:
   with _lock:
     if _state is not None:
-      return dict(_state)
-  return _cold_state_snapshot()
+      st = dict(_state)
+    else:
+      st = None
+  if st is None:
+    st = _cold_state_snapshot()
+  nav = _read_amap_nav()
+  if nav is not None:
+    st["amap_nav"] = nav
+  return st
 
 
 def get_home() -> dict[str, Any]:
