@@ -364,6 +364,39 @@ def _parse_drive_way(raw):
   return [(code, advised) for _, _, code, advised in entries]
 
 
+def _parse_baidu_lanes(data):
+  """Baidu lane arrows are normalised by SRNav to arrow symbols + advised flags."""
+  arrows = data.get("lane_arrows")
+  if not isinstance(arrows, list):
+    return []
+  advised = data.get("lane_advised")
+  code_by_arrow = {"↑": 15, "←": 16, "→": 18, "↶": 20}
+  out = []
+  for i, arrow in enumerate(arrows[:12]):
+    code = code_by_arrow.get(str(arrow), 15)
+    rec = isinstance(advised, list) and i < len(advised) and advised[i] is True
+    out.append((code, rec))
+  return out
+
+
+def _maneuver_icon_for_instruction(instruction):
+  """Map Baidu instruction text to the existing vector maneuver glyph codes."""
+  text = instruction or ""
+  if "掉头" in text:
+    return 8
+  if "环岛" in text:
+    return 15
+  if "左前" in text:
+    return 4
+  if "右前" in text:
+    return 5
+  if "左" in text:
+    return 2
+  if "右" in text:
+    return 3
+  return 9
+
+
 class AmapGuidanceRenderer(Widget):
   """Wide, shallow high德-style lane-level navigation strip (display only)."""
 
@@ -544,6 +577,24 @@ class AmapGuidanceRenderer(Widget):
       dest = rl.Rectangle(ix, top, lane_w, lane_h)
       rl.draw_texture_pro(texture, src, dest, rl.Vector2(0, 0), 0.0, tint)
 
+  def _draw_service_area(self, font, x, y, width, height, name, distance, facilities):
+    """When Baidu has no lane array, use the same middle slot for service info."""
+    label = "下一服务区"
+    lw = _text_width(font, label, 20, True)
+    _draw_dynamic_text_shadow(font, label, rl.Vector2(x + (width - lw) / 2, y + 8),
+                              20, AMAP_ACCENT)
+    line = name + ("  " + distance if distance else "")
+    size = _fit_font(font, line, 31, 22, width - 8, True)
+    tw = _text_width(font, line, size, True)
+    _draw_dynamic_text_shadow(font, line, rl.Vector2(x + (width - tw) / 2, y + 42),
+                              size, AMAP_WHITE)
+    if facilities:
+      fsize = _fit_font(font, facilities, 23, 18, width - 8, True)
+      fac = _truncate(font, facilities, fsize, width - 8, True)
+      fw = _text_width(font, fac, fsize, True)
+      _draw_dynamic_text_shadow(font, fac, rl.Vector2(x + (width - fw) / 2, y + 92),
+                                fsize, AMAP_MUTED)
+
   def _render(self, rect: rl.Rectangle):
     data = self._data
     if not isinstance(data, dict) or not data.get("nav_active"):
@@ -574,11 +625,15 @@ class AmapGuidanceRenderer(Widget):
         _arrow_line(split_a, split_y, progress_end, split_y, 3,
                     rl.Color(82, 246, 178, 235))
 
+    source = str(data.get("source") or "amap").lower()
+    instruction = _text(data.get("instruction"), "直行")
     icon = data.get("icon", 0)
     try:
       icon = int(icon)
     except (TypeError, ValueError):
       icon = 0
+    if source == "baidu":
+      icon = _maneuver_icon_for_instruction(instruction)
     arrow_cx = x + max(60, int(w * 0.057))
     arrow_cy = y + h / 2 + 2
     if icon:
@@ -587,18 +642,23 @@ class AmapGuidanceRenderer(Widget):
 
     tx = x + int(w * 0.112)
     max_left_text_w = left_w - (tx - x) - 10
-    _draw_text_shadow(self._font, "高德领航", rl.Vector2(tx, y + 9), 19, AMAP_ACCENT)
 
-    instruction = _text(data.get("instruction"), "直行")
     distance = _km(data.get("distance_m"))
     road = _text(data.get("road")) or _text(data.get("current_road"))
     destination = _text(data.get("destination"))
+    service_name = _text(data.get("service_area_name"))
+    service_distance = _km(data.get("service_area_distance_m"))
+    service_facilities = _text(data.get("service_area_facilities"))
+    source_label = "百度领航" if source == "baidu" else "高德领航"
 
     # The regular zh-CHS BMFont is generated from translation/source literals
     # only (992 glyphs).  Dynamic Amap road names contain characters outside
     # that atlas, so draw all variable left-zone text with a small OpFont OTF
     # subset covering exactly the characters needed by this snapshot.
-    font = self._dynamic_font_for("进入 终点 " + instruction + distance + road + destination + "…")
+    font = self._dynamic_font_for("进入 终点 " + source_label + instruction + distance
+                                 + road + destination + service_name + service_distance
+                                 + service_facilities + "…")
+    _draw_dynamic_text_shadow(font, source_label, rl.Vector2(tx, y + 9), 19, AMAP_ACCENT)
 
     i_size = _fit_font(font, instruction, 50, 36, max_left_text_w, True)
     d_size = _fit_font(font, distance, 43, 30, max_left_text_w - i_size * len(instruction) * 0.7, True) if distance else 0
@@ -636,9 +696,15 @@ class AmapGuidanceRenderer(Widget):
     _arrow_line(x + w - right_w - 5, sep_top, x + w - right_w - 5, sep_bottom, 2, sep_color)
 
     lanes = _parse_drive_way(data.get("drive_way"))
+    if source == "baidu":
+      lanes = _parse_baidu_lanes(data)
     lane_x = x + left_w + 15
     lane_w_available = w - left_w - right_w - 30
-    self._draw_lanes(lane_x, y + 4, lane_w_available, h - 8, lanes)
+    if not lanes and source == "baidu" and service_name:
+      self._draw_service_area(font, lane_x, y + 4, lane_w_available, h - 8,
+                              service_name, service_distance, service_facilities)
+    else:
+      self._draw_lanes(lane_x, y + 4, lane_w_available, h - 8, lanes)
 
     # Right: remaining distance/time, estimated arrival clock and high德 limit.
     rtx = x + w - right_w + 12
@@ -649,6 +715,9 @@ class AmapGuidanceRenderer(Widget):
     except (TypeError, ValueError):
       remain_s = -1
     travel = _duration(remain_s)
+    if source == "baidu":
+      remaining = _text(data.get("remaining_text")) or remaining
+      travel = _text(data.get("eta_text")) or travel
     top_line = " · ".join(p for p in (remaining, travel) if p)
     if top_line:
       t_size = _fit_font(self._font, top_line, 28, 20, rt_max_w)
