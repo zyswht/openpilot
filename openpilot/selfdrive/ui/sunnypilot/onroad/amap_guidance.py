@@ -676,7 +676,7 @@ class AmapGuidanceRenderer(Widget):
                                 d_size, AMAP_WHITE)
 
     if road:
-      prefix = "进入 "
+      prefix = "" if source == "baidu" else "进入 "
       p_size = 31
       pw = _text_width(font, prefix, p_size, True)
       _draw_dynamic_text_shadow(font, prefix, rl.Vector2(tx, y + 91), p_size, AMAP_MUTED)
