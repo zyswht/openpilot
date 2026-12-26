@@ -5,6 +5,36 @@ from __future__ import annotations
 import time
 from typing import Any
 
+_CPU_STAT_PREV = None
+_CPU_LAST_AT = 0.0
+_CPU_LAST_VALUE = None
+
+
+def _cpu_usage_percent() -> float | None:
+  """Whole-device CPU busy percentage from /proc/stat (1s cache)."""
+  global _CPU_STAT_PREV, _CPU_LAST_AT, _CPU_LAST_VALUE
+  now = time.monotonic()
+  if _CPU_LAST_VALUE is not None and now - _CPU_LAST_AT < 1.0:
+    return _CPU_LAST_VALUE
+  try:
+    with open("/proc/stat", "r") as f:
+      parts = f.readline().split()
+    vals = [int(x) for x in parts[1:9]]
+    idle = vals[3] + vals[4]
+    total = sum(vals)
+  except Exception:
+    return _CPU_LAST_VALUE
+  prev = _CPU_STAT_PREV
+  _CPU_STAT_PREV = (idle, total)
+  _CPU_LAST_AT = now
+  if prev is not None:
+    dtotal = total - prev[1]
+    didle = idle - prev[0]
+    if dtotal > 0:
+      _CPU_LAST_VALUE = round(max(0.0, min(100.0, 100.0 * (dtotal - didle) / dtotal)), 1)
+  return _CPU_LAST_VALUE
+
+
 UI_STATUS = ("disengaged", "engaged", "override", "lat_only", "long_only")
 
 NETWORK_TYPES = {
@@ -431,6 +461,7 @@ def build_state_from_sm(sm) -> dict[str, Any]:
       "network_metered": bool(ds.networkMetered) if hasattr(ds, "networkMetered") else False,
       "thermal": thermal,
       "cpu_temp": _cpu_temp_c(ds),
+      "cpu_usage_percent": _cpu_usage_percent(),
       "memory_usage_percent": int(ds.memoryUsagePercent) if hasattr(ds, "memoryUsagePercent") else None,
       "free_space_percent": int(ds.freeSpacePercent) if hasattr(ds, "freeSpacePercent") else None,
       "athena_status": _athena_connection_status(ds),

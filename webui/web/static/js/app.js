@@ -131,13 +131,14 @@ function syncModelOverlayWatch() {
 function updateCameraPreviewUi() {
   const bottomBtn = document.getElementById("btn-sidebar-bottom");
   if (!bottomBtn) return;
-  const showExit = cameraPreview && !lastStarted;
+  const showExit = !lastStarted && (cameraPreview || app.dataset.screen === "home");
   bottomBtn.disabled = false;
   bottomBtn.classList.toggle("opui-sidebar-btn--home", showExit);
   bottomBtn.classList.toggle("opui-sidebar-btn--flag", !showExit);
 }
 
 function setScreen(name) {
+  if (name === "home") cameraPreview = false;
   const prevScreen = app.dataset.screen;
   app.dataset.screen = name;
   $("#screen-home").hidden = name !== "home";

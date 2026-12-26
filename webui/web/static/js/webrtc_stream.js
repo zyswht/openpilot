@@ -168,21 +168,23 @@ async function wakeWebrtcd() {
 
   await apiPost("/api/opui/action/webrtc_enable");
 
-  await sleep(4000);
-
 }
 
 
 
-async function waitWebrtcdReady() {
+async function waitWebrtcdReady(attempts = 100) {
 
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < attempts; i++) {
 
-    const schema = await apiGet("/api/opui/webrtc/schema");
+    try {
 
-    if (schema.ok) return true;
+      const schema = await apiGet("/api/opui/webrtc/schema");
 
-    await sleep(500);
+      if (schema && schema.ok) return true;
+
+    } catch { /* webrtcd may still be starting */ }
+
+    if (i < attempts - 1) await sleep(200);
 
   }
 
@@ -194,23 +196,27 @@ async function waitWebrtcdReady() {
 
 async function ensureWebrtcd() {
 
-  if (await waitWebrtcdReady()) return;
+  // A stopped webrtcd will never answer schema. Check once and start it
+
+  // immediately instead of polling a dead service for 20 seconds first.
+
+  if (await waitWebrtcdReady(1)) return;
 
   setCameraStatus(tr("Waking webrtcd…"));
 
   await wakeWebrtcd();
 
-  if (await waitWebrtcdReady()) return;
+  if (await waitWebrtcdReady(50)) return;
 
   setCameraStatus(tr("Restarting webrtcd…"));
 
   await apiPost("/api/opui/action/webrtc_disable");
 
-  await sleep(1000);
+  await sleep(300);
 
   await wakeWebrtcd();
 
-  if (!(await waitWebrtcdReady())) {
+  if (!(await waitWebrtcdReady(100))) {
 
     throw new Error("webrtcd not ready");
 

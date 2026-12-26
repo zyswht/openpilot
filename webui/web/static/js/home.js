@@ -22,6 +22,7 @@ const HOME_SKELETON = `
 
 let homeView = "home";
 let lastHome = null;
+let srnavLastPrimeCardHtml = "";
 
 export function showHomeLoading() {
   const prime = document.getElementById("home-prime");
@@ -193,9 +194,7 @@ export function bindHomeHeader() {
 function renderPrimeCard(home) {
   const el = document.getElementById("home-prime");
   if (!el) return;
-  el.dataset.loaded = "1";
-
-  el.innerHTML = `
+  const html = `
     <div class="opui-prime opui-prime--upsell">
       <h3 class="opui-prime-title">SRNav 智能驾驶</h3>
       <p class="opui-prime-desc">SRNav 车机导航与驾驶辅助系统，集成 AR 实景导航、360° 环视感知与 ADAS 安全预警，让驾驶更清楚、更安心。</p>
@@ -204,6 +203,10 @@ function renderPrimeCard(home) {
         ${SR_FEATURES.map((f) => `<li><span class="opui-prime-tick">✓</span>${escapeHtml(f)}</li>`).join("")}
       </ul>
     </div>`;
+  if (srnavLastPrimeCardHtml === html && el.querySelector(".opui-prime")) return;
+  srnavLastPrimeCardHtml = html;
+  el.dataset.loaded = "1";
+  el.innerHTML = html;
 }
 
 function escapeHtml(s) {

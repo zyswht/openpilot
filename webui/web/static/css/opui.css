@@ -2742,3 +2742,6 @@ body.opui-modal-open {
   color: #fde68a;
   border: 1px solid #da6f25;
 }
+
+/* SRNAV_HIDE_LEGACY_FALLBACK: SRNav WebUI uses its own in-page progress loader. */
+.opui-camera-fallback { display: none !important; }

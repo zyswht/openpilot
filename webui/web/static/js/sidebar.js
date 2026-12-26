@@ -2,7 +2,7 @@
 
 import { tr } from "./i18n.js";
 
-const METRIC_KEYS = ["temp", "vehicle", "connect", "sunnylink"];
+const METRIC_KEYS = ["temp", "c3cpu", "vehicle", "connect", "sunnylink"];
 
 const VALUE_KEYS = {
   GOOD: "GOOD",
@@ -79,6 +79,21 @@ function setMetric(key, { label, value, warn, danger, disabled, progress, visibl
 let lastNetType = "";
 let lastNetStrength = -1;
 
+let hostTelemetry = null;
+let hostTelemetryAt = 0;
+
+function readHostTelemetry() {
+  if (performance.now() - hostTelemetryAt < 1000) return hostTelemetry;
+  hostTelemetryAt = performance.now();
+  try {
+    hostTelemetry = (window.SrNavBridge && window.SrNavBridge.getHostTelemetry)
+      ? JSON.parse(window.SrNavBridge.getHostTelemetry()) : null;
+  } catch {
+    hostTelemetry = null;
+  }
+  return hostTelemetry;
+}
+
 export function updateSidebarMetrics(st) {
   if (!st?.ok) return;
 
@@ -86,9 +101,18 @@ export function updateSidebarMetrics(st) {
   const thermalOk = d.thermal === "ok";
 
   setMetric("temp", {
-    label: metricLabel("temp"),
+    label: "C3温度",
     value: d.cpu_temp != null ? `${Math.round(d.cpu_temp)}°C` : displayValue(thermalOk ? "GOOD" : "HIGH"),
     danger: !thermalOk,
+    visible: true,
+  });
+
+  const c3cpu = typeof d.cpu_usage_percent === "number" ? d.cpu_usage_percent : null;
+  setMetric("c3cpu", {
+    label: "C3 CPU",
+    value: c3cpu != null ? `${Math.round(c3cpu)}%` : "--",
+    warn: c3cpu != null && c3cpu >= 80,
+    danger: c3cpu != null && c3cpu >= 95,
     visible: true,
   });
 
