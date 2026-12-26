@@ -1,9 +1,9 @@
 import { apiGet, apiPut } from "./api.js";
 import { tr } from "./i18n.js";
-import { updateSpHud } from "./hud_sp.js?v=3";
+import { updateSpHud } from "./hud_sp.js?v=4";
 import { updateDevUi } from "./hud_dev.js";
 import { updateCircularAlert } from "./hud_circular.js";
-import { updateTorqueBar } from "./hud_torque.js";
+import { updateTorqueBar } from "./hud_torque.js?v=2";
 import {
   startRoadStream as startRoadWebrtc,
   stopRoadStream as stopRoadWebrtc,

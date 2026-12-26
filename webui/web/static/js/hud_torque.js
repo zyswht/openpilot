@@ -2,6 +2,7 @@
 
 const TORQUE_ANGLE_SPAN = 12.7;
 let filtered = 0;
+let lastSampleAt = 0;
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -44,6 +45,7 @@ export function updateTorqueBar(st) {
   if (!show) {
     canvas.hidden = true;
     filtered = 0;
+    lastSampleAt = 0;
     return;
   }
 
@@ -62,10 +64,13 @@ export function updateTorqueBar(st) {
   }
 
   const target = clamp(Number(st.torque_utilization) || 0, -1, 1);
-  filtered += (target - filtered) * 0.12;
+  const now = performance.now();
+  const dt = lastSampleAt > 0 ? Math.min(0.5, Math.max(0.01, (now - lastSampleAt) / 1000)) : 1.0;
+  lastSampleAt = now;
+  filtered += (target - filtered) * (1 - Math.exp(-dt / 0.15));
 
   const engaged = st.ui_status === "engaged" || st.ui_status === "lat_only";
-  const alpha = engaged ? 1 : 0.35;
+  const alpha = engaged ? 1 : 0.45;
   const util = Math.abs(filtered);
   const offset = lerp(22, 26, clamp((util - 0.5) / 0.5, 0, 1));
   const thickness = lerp(14, 56, clamp((util - 0.5) / 0.5, 0, 1));

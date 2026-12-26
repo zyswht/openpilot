@@ -16,7 +16,7 @@ export function updateSpHud(st) {
   let sp = st.sp_hud || {};
   const nav = st.amap_nav || {};
   const navLimit = Number(nav.speed_limit_kph);
-  const navFresh = nav.nav_active === true && Number(nav.age_ms || 1e9) <= 3500;
+  const navFresh = Number(nav.age_ms || 1e9) <= 3500;
   const currentLimit = Number(sp.speed_limit_resolver ?? sp.speed_limit);
   if (navFresh && navLimit > 0 && !(currentLimit > 0)) {
     sp = { ...sp, speed_limit_resolver: navLimit };

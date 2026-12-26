@@ -397,6 +397,24 @@ def _maneuver_icon_for_instruction(instruction):
   return 9
 
 
+def _has_guidance_display(data):
+  """Route guidance is active, or Amap cruise has lane/speed data to show."""
+  if not isinstance(data, dict):
+    return False
+  if data.get("nav_active"):
+    return True
+  source = str(data.get("source") or "amap").lower()
+  if source == "baidu":
+    if _parse_baidu_lanes(data):
+      return True
+  elif _parse_drive_way(data.get("drive_way")):
+    return True
+  try:
+    return int(data.get("speed_limit_kph", -1)) > 0
+  except (TypeError, ValueError, OverflowError):
+    return False
+
+
 class AmapGuidanceRenderer(Widget):
   """Wide, shallow high德-style lane-level navigation strip (display only)."""
 
@@ -507,7 +525,7 @@ class AmapGuidanceRenderer(Widget):
     / torque feedback. This dock merely groups it visually with the lane strip.
     """
     data = self._data
-    if not isinstance(data, dict) or not data.get("nav_active"):
+    if not _has_guidance_display(data):
       return
     x, y, w, h, dock_x, dock_top, dock_w, dock_bottom = self._geometry(rect)
     if not with_torque_bar:
@@ -597,7 +615,7 @@ class AmapGuidanceRenderer(Widget):
 
   def _render(self, rect: rl.Rectangle):
     data = self._data
-    if not isinstance(data, dict) or not data.get("nav_active"):
+    if not _has_guidance_display(data):
       return
 
     # The bottom dock (render_dock, painted before TorqueBar) supplies the
